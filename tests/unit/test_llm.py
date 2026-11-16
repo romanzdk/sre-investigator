@@ -28,7 +28,7 @@ def test_placeholders_resolve_to_evidence_ids_in_view():
             ]
         }
     )
-    out = m.decide(view(), 100)
+    out = m.decide(view(), 100).output
     assert out["observations"][0]["evidence_ids"] == ["ev-r1-02", "#9", "ev-foreign"]
 
 
@@ -56,4 +56,4 @@ def test_prompt_is_versioned_and_says_data_is_untrusted():
 
 def test_sleep_key_is_removed_after_waiting():
     m = ScriptedModel({"decisions": [{"sleep": 0.01, "kind": "finish"}]})
-    assert m.decide(view(), 100) == {"kind": "finish"}
+    assert m.decide(view(), 100).output == {"kind": "finish"}

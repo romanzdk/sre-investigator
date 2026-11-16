@@ -7,7 +7,7 @@ from sre_investigator.llm import ModelOutputError
 from sre_investigator.models import ModelView
 from sre_investigator.openrouter import API_URL, OpenRouterModel
 
-KEY = "sk-or-v1-TESTKEY000000000000000000"
+KEY = "test-key-not-real"
 
 
 def view(phase="decide"):
@@ -28,7 +28,7 @@ def reply(content, finish="stop", usage=None, status=200):
         handler.requests.append(request)
         if status != 200:
             return httpx.Response(
-                status, json={"error": {"code": status, "message": "upstream said sk-or-v1-LEAK"}}
+                status, json={"error": {"code": status, "message": "upstream said LEAKED-DETAIL"}}
             )
         return httpx.Response(
             200,
@@ -53,29 +53,24 @@ def model(handler, **kw):
     )
 
 
-def test_decide_sends_strict_schema_and_privacy_routing():
-    h = reply(
-        json.dumps(
-            {
+def check_runbook():
+    return json.dumps(
+        {
+            "action": {
                 "kind": "check",
                 "tool": "get_runbook",
-                "args": {
-                    "project_id": None,
-                    "pipeline_id": None,
-                    "job_id": None,
-                    "before": None,
-                    "after": None,
-                    "service": "orders-etl",
-                    "query": None,
-                    "symptom": "timeout",
-                },
-                "observations": [],
-                "hypotheses": [],
-                "missing": [],
-            }
-        )
+                "args": {"service": "orders-etl", "symptom": "timeout"},
+            },
+            "observations": [],
+            "hypotheses": [],
+            "missing": [],
+        }
     )
-    out = model(h).decide(view(), 1000)
+
+
+def test_decide_sends_strict_schema_and_privacy_routing():
+    h = reply(check_runbook())
+    out = model(h).decide(view(), 1000).output
     assert out["args"] == {"service": "orders-etl", "symptom": "timeout"}
     req = h.requests[0]
     assert str(req.url) == API_URL
@@ -89,26 +84,6 @@ def test_decide_sends_strict_schema_and_privacy_routing():
     assert KEY not in req.content.decode()
 
 
-def test_usage_and_cost_are_reported():
-    m = model(
-        reply(
-            json.dumps(
-                {
-                    "kind": "finish",
-                    "tool": None,
-                    "args": {},
-                    "observations": [],
-                    "hypotheses": [],
-                    "missing": [],
-                }
-            )
-        )
-    )
-    m.decide(view(), 1000)
-    assert m.last_usage == {"input_tokens": 100, "output_tokens": 20}
-    assert m.last_cost == pytest.approx(0.0004)
-
-
 def test_outbound_body_is_captured_before_sending():
     seen = []
     m = model(reply("{}"), on_request=seen.append)
@@ -119,7 +94,7 @@ def test_outbound_body_is_captured_before_sending():
 def test_http_error_does_not_echo_provider_text():
     with pytest.raises(ModelOutputError) as e:
         model(reply("", status=502)).decide(view(), 1000)
-    assert "502" in str(e.value) and "LEAK" not in str(e.value)
+    assert "502" in str(e.value) and "LEAKED" not in str(e.value)
 
 
 @pytest.mark.parametrize("finish", ["length", "content_filter", "error"])
@@ -129,7 +104,7 @@ def test_unfinished_output_is_an_error(finish):
 
 
 def test_non_json_output_becomes_invalid_output_for_repair():
-    out = model(reply("I think the cause is X")).decide(view(), 1000)
+    out = model(reply("I think the cause is X")).decide(view(), 1000).output
     assert set(out) == {"invalid_output"}
 
 
@@ -143,7 +118,7 @@ def test_redirects_are_not_followed():
 
 def test_worst_case_cost_covers_input_and_full_output():
     m = model(reply("{}"))
-    worst = m.worst_case_cost(view(), 4000)
+    worst = m.worst_case_cost(view(), 4000, "synthesize")
     assert worst >= 4000 * 10 / 1e6
     assert worst < 4000 * 10 / 1e6 + 0.05
 
@@ -151,3 +126,80 @@ def test_worst_case_cost_covers_input_and_full_output():
 def test_missing_key_is_refused():
     with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
         OpenRouterModel("", "anthropic/claude-sonnet-5.5", price_in_per_mtok=2, price_out_per_mtok=10)
+
+
+def test_reply_carries_its_own_cost_and_usage():
+    h = reply(json.dumps({"action": {"kind": "finish"}, "observations": [], "hypotheses": [], "missing": []}))
+    r = model(h).decide(view(), 1000)
+    assert r.cost == pytest.approx(0.0004) and r.usage == {"input_tokens": 100, "output_tokens": 20}
+
+
+def test_decide_schema_ties_arguments_to_the_tool():
+    from sre_investigator.openrouter import DECISION_SCHEMA
+
+    variants = DECISION_SCHEMA["properties"]["action"]["anyOf"]
+    tools = {v["properties"]["tool"]["enum"][0] for v in variants if "tool" in v["properties"]}
+    assert tools == {
+        "get_pipeline_context",
+        "get_job_log_excerpt",
+        "get_changes",
+        "search_past_incidents",
+        "get_runbook",
+    }
+    runbook = next(v for v in variants if v["properties"].get("tool", {}).get("enum") == ["get_runbook"])
+    assert set(runbook["properties"]["args"]["properties"]) == {"service", "symptom"}
+
+
+def test_check_action_is_flattened_into_a_decision():
+    content = json.dumps(
+        {
+            "action": {
+                "kind": "check",
+                "tool": "get_runbook",
+                "args": {"service": "orders-etl", "symptom": "timeout"},
+            },
+            "observations": [],
+            "hypotheses": [],
+            "missing": [],
+        }
+    )
+    out = model(reply(content)).decide(view(), 1000).output
+    assert out["kind"] == "check" and out["tool"] == "get_runbook" and out["args"]["symptom"] == "timeout"
+
+
+def test_over_long_report_text_is_trimmed_not_rejected():
+    from sre_investigator.models import ReportDraft
+
+    content = json.dumps(
+        {
+            "summary": "x" * 5000,
+            "conclusion": "inconclusive",
+            "observations": [],
+            "hypotheses": [{"statement": "y" * 900, "supporting": [], "contradicting": []}],
+            "missing_evidence": [],
+            "next_step": "z" * 2000,
+        }
+    )
+    out = model(reply(content)).synthesize(view("synthesize"), 1000).output
+    ReportDraft.model_validate(out)
+
+
+def test_billed_failure_reports_its_cost():
+    with pytest.raises(ModelOutputError) as e:
+        model(
+            reply("{}", finish="length", usage={"prompt_tokens": 10, "completion_tokens": 999, "cost": 0.01})
+        ).decide(view(), 1000)
+    assert e.value.cost == pytest.approx(0.01)
+
+
+def test_proxy_environment_is_ignored(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    m = model(reply("{}"))
+    assert m._client._trust_env is False
+
+
+def test_worst_case_uses_bytes_and_the_phase_schema():
+    m = model(reply("{}"))
+    v = view()
+    big = v.model_copy(update={"evidence": [{"evidence_id": "e", "content": "€" * 10000}]})
+    assert m.worst_case_cost(big, 0, "decide") >= 30000 * 2 / 1e6

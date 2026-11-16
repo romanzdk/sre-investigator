@@ -26,6 +26,7 @@ dependencies = [
 [project.urls]
 Repository = "https://github.com/romanzdk/sre-investigator"
 Documentation = "https://github.com/romanzdk/sre-investigator/tree/main/docs"
+Issues = "https://github.com/romanzdk/sre-investigator/issues"
 
 [project.scripts]
 sre-investigator = "sre_investigator.cli:main"

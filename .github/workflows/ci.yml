@@ -8,16 +8,24 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.13.5"
       - name: Install (from lockfile)
-        run: uv sync --frozen --python 3.13
+        run: uv sync --python 3.13
       - name: Lint
         run: |
           uv run ruff check src tests
@@ -28,11 +36,16 @@ jobs:
         run: uv run pytest
       - name: Scripted eval (software test, no model calls)
         run: uv run sre-investigator eval --split all
+      - name: Build and smoke-test the wheel
+        run: |
+          uv build --out-dir dist
+          uv run --isolated --no-project --with dist/*.whl sre-investigator --help
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build image (not pushed)
         run: docker build -t sre-investigator:ci .
       - name: Offline smoke run

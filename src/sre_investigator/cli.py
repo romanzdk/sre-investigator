@@ -70,6 +70,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     inv.add_argument("--out", type=Path, help="also write <id>.md and <id>.json here")
     inv.add_argument("--model", choices=["scripted", "openrouter"], default="scripted")
+    inv.add_argument(
+        "--allow-real-data",
+        action="store_true",
+        help="required to send live (non-synthetic) evidence to a real model; needs data-owner approval",
+    )
 
     runs = sub.add_parser("runs", help="list stored runs")
     runs.add_argument("--limit", type=int, default=20)
@@ -121,18 +126,22 @@ def _investigate(args: argparse.Namespace) -> int:
             project_id=args.project, pipeline_id=args.pipeline, incident_time=incident_time
         )
         source = LiveSource()
+    if args.model == "openrouter" and not args.case and not args.allow_real_data:
+        raise UsageError("sending live data to a real model needs --allow-real-data (data-owner approval)")
+    model = ScriptedModel(script) if args.model == "scripted" else _openrouter(settings)
     store = Store(settings.db_path)
     try:
         report = run_investigation(
             inp,
             settings,
             source=source,
-            model=ScriptedModel(script) if args.model == "scripted" else _openrouter(settings),
+            model=model,
             store=store,
             trace=JsonlTraceSink(settings.trace_path),
         )
     finally:
         store.close()
+        model.close()
     md = render_markdown(report)
     print(md)
     if args.out:
@@ -186,20 +195,22 @@ def _eval(args: argparse.Namespace) -> int:
         result = run_eval(args.root, args.split, settings, workflows=workflows, repeat=args.repeat)
     else:
         judge_client = _openrouter(settings) if args.judge else None
-        result = run_eval(
-            args.root,
-            args.split,
-            settings,
-            model_name=f"openrouter:{settings.model.name}",
-            make_model=lambda script, sent: _openrouter(settings, sent.append),
-            judge=make_judge(judge_client.complete_json, lambda: judge_client.last_cost)
-            if judge_client
-            else None,
-            judge_model=f"openrouter:{settings.model.name}" if judge_client else None,
-            workflows=workflows,
-            repeat=args.repeat,
-            max_total_cost=args.max_total_cost,
-        )
+        try:
+            result = run_eval(
+                args.root,
+                args.split,
+                settings,
+                model_name=f"openrouter:{settings.model.name}",
+                make_model=lambda script, sent: _openrouter(settings, sent.append),
+                judge=make_judge(judge_client.complete_json) if judge_client else None,
+                judge_model=f"openrouter:{settings.model.name}" if judge_client else None,
+                workflows=workflows,
+                repeat=args.repeat,
+                max_total_cost=args.max_total_cost,
+            )
+        finally:
+            if judge_client:
+                judge_client.close()
     print(result.render())
     if args.out:
         _write_private(args.out, result.model_dump_json(indent=2))

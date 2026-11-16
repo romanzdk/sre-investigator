@@ -353,7 +353,8 @@ def test_synthesis_time_is_reserved(tmp_path, case_dir):
             return super().decide(view, max_output_tokens)
 
     model = Slowpoke({"decisions": [CHANGES, CHANGES], "synthesis": [synthesis("inconclusive", ())]})
-    r = Run(tmp_path, case_dir, {}, model=model, clock=lambda: now[0])
+    limits = BudgetLimits(wall_clock_s=120, model_timeout_s=60)
+    r = Run(tmp_path, case_dir, {}, model=model, clock=lambda: now[0], limits=limits)
     assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
     assert [v.phase for v in model.requests] == ["decide", "synthesize"]
 
@@ -367,15 +368,12 @@ def test_retry_view_carries_validation_feedback(tmp_path, case_dir):
 
 def test_usage_is_not_double_counted(tmp_path, case_dir):
     class Metered(ScriptedModel):
-        def decide(self, view, max_output_tokens):
-            out = super().decide(view, max_output_tokens)
-            self.last_usage = {"input_tokens": 10, "output_tokens": 5}
-            return out
-
         def synthesize(self, view, max_output_tokens):
             raise RuntimeError("provider down")
 
-    r = Run(tmp_path, case_dir, {}, model=Metered({}))
+    r = Run(
+        tmp_path, case_dir, {}, model=Metered({}, usage_per_call={"input_tokens": 10, "output_tokens": 5})
+    )
     assert r.report.metrics.input_tokens == 10
 
 
@@ -420,23 +418,8 @@ def test_pipeline_context_alone_cannot_support_a_cause(tmp_path, case_dir):
     assert r.report.conclusion == Conclusion.INCONCLUSIVE
 
 
-class Priced(ScriptedModel):
-    def __init__(self, script, worst=0.04, actual=0.03):
-        super().__init__(script)
-        self.worst, self.actual = worst, actual
-
-    def worst_case_cost(self, view, max_output_tokens):
-        return self.worst
-
-    def decide(self, view, max_output_tokens):
-        out = super().decide(view, max_output_tokens)
-        self.last_cost = self.actual
-        return out
-
-    def synthesize(self, view, max_output_tokens):
-        out = super().synthesize(view, max_output_tokens)
-        self.last_cost = self.actual
-        return out
+def Priced(script, worst=0.04, actual=0.03):
+    return ScriptedModel(script, worst_cost=worst, cost_per_call=actual)
 
 
 def test_money_budget_stops_planning_and_keeps_synthesis(tmp_path, case_dir):
@@ -473,6 +456,7 @@ def test_baseline_mode_is_one_synthesis_over_log_and_runbook(tmp_path, case_dir)
     assert [ref.tool for ref in report.references] == [
         "get_pipeline_context",
         "get_job_log_excerpt",
+        "get_changes",
         "get_runbook",
     ]
     assert report.mode["workflow"] == "baseline"

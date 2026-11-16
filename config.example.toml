@@ -10,20 +10,23 @@ retention_days = 14
 [budget]
 max_tool_calls = 10
 max_model_calls = 8
-wall_clock_s = 120
+wall_clock_s = 300
 source_timeout_s = 10
-model_timeout_s = 60
+model_timeout_s = 120
 max_evidence_chars = 4000
 max_context_chars = 24000
+# output limits include the model's reasoning tokens
 max_output_tokens = 8000
+max_decide_tokens = 4000
 max_failed_jobs = 3
 # per-run money limit; every model call reserves its worst case first
-max_cost_usd = 0.5
+max_cost_usd = 1.0
 
 # Used only with --model openrouter. The API key comes from OPENROUTER_API_KEY, never from this file.
 [model]
 name = "anthropic/claude-sonnet-5.5"
 reasoning_effort = "medium"
+# verify against the provider's current price list before use
 price_in_per_mtok = 2.0
 price_out_per_mtok = 10.0
 

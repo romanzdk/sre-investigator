@@ -199,3 +199,24 @@ def test_eval_writes_json_and_review_sheet(config, tmp_path, capsys):
     )
     assert json.loads(out.read_text())["cases"]
     assert "Human verdict" in out.with_suffix(".review.md").read_text()
+
+
+def test_live_data_to_a_real_model_needs_explicit_opt_in(config, capsys, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-real")
+    code = main(
+        [
+            "--config",
+            str(config),
+            "investigate",
+            "--model",
+            "openrouter",
+            "--project",
+            "101",
+            "--pipeline",
+            "5001",
+            "--incident-time",
+            "2026-03-10T08:10:00+00:00",
+        ]
+    )
+    assert code == 64
+    assert "--allow-real-data" in capsys.readouterr().err

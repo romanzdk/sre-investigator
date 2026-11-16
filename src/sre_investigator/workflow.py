@@ -1,5 +1,6 @@
 """The investigation workflow: one bounded LangGraph loop around scoped, sanitized tools."""
 
+import contextlib
 import json
 import re
 import secrets
@@ -207,39 +208,44 @@ class Ctx:
         )
 
     def ask_model(self, phase: Phase, feedback: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+        """One budgeted model call. Usage and cost come from this call's reply, never from shared state."""
         view = self.view(phase, feedback)
+        max_tokens = self.limits.max_decide_tokens if phase == "decide" else self.limits.max_output_tokens
+        worst = self.model.worst_case_cost(view, max_tokens, phase)
+        if phase == "decide" and worst > 0:
+            synth_worst = self.model.worst_case_cost(view, self.limits.max_output_tokens, "synthesize")
+            if self.budget.cost_left() < worst + synth_worst:
+                raise BudgetExceeded("cost")
+        self.budget.reserve_model(for_synthesis=phase == "synthesize")
+        if worst > 0:
+            self.budget.reserve_cost(worst)
         call = self.model.decide if phase == "decide" else self.model.synthesize
         started = time.monotonic()
         status = "ok"
         usage: dict[str, int] = {}
-        self.model.last_usage = None
-        self.model.last_cost = None
-        worst = self.model.worst_case_cost(view, self.limits.max_output_tokens)
-        if worst > 0:
-            self.budget.reserve_cost(worst)
         actual: float | None = None
         try:
-            result = run_with_timeout(
-                lambda: call(view, self.limits.max_output_tokens),
+            reply = run_with_timeout(
+                lambda: call(view, max_tokens),
                 self.budget.planning_timeout_for(self.limits.model_timeout_s)
                 if phase == "decide"
                 else self.budget.timeout_for(self.limits.model_timeout_s),
             )
-            usage = self.model.last_usage or {}
-            for k, v in usage.items():
-                self.tokens[k] = self.tokens.get(k, 0) + v
-            actual = self.model.last_cost
-            return result
+            usage, actual = reply.usage or {}, reply.cost
+            return reply.output
         except TimeoutError:
             status = "timeout"
             raise
+        except ModelOutputError as exc:
+            status = "error"
+            usage, actual = exc.usage or {}, exc.cost
+            raise ModelCallError(str(exc)[:120]) from exc
         except Exception as exc:
             status = "error"
-            actual = self.model.last_cost
-            raise ModelCallError(
-                str(exc)[:120] if isinstance(exc, ModelOutputError) else type(exc).__name__
-            ) from exc
+            raise ModelCallError(type(exc).__name__) from exc
         finally:
+            for k, v in usage.items():
+                self.tokens[k] = self.tokens.get(k, 0) + v
             if worst > 0:
                 self.budget.settle_cost(worst, actual)
             self.trace.emit(
@@ -289,9 +295,11 @@ def build_graph(ctx: Ctx) -> Any:
                     "next": "finalize",
                 }
             job_ids = []
+            context: dict[str, Any] = {}
             if ev.status is EvidenceStatus.OK and ev.content:
                 try:
-                    job_ids = [int(j["id"]) for j in json.loads(ev.content).get("failed_jobs", [])]
+                    context = json.loads(ev.content)
+                    job_ids = [int(j["id"]) for j in context.get("failed_jobs", [])]
                 except (ValueError, KeyError, TypeError) as exc:
                     note = f"initial context incomplete: unreadable pipeline context ({type(exc).__name__})"
                     return {"notes": [*state.notes, note], "next": "reason"}
@@ -304,6 +312,13 @@ def build_graph(ctx: Ctx) -> Any:
                 except ToolDenied:
                     pass
             if ctx.mode == "baseline":
+                before, after = context.get("before_sha"), context.get("sha")
+                if before and after:
+                    with contextlib.suppress(ToolDenied):
+                        ctx.call_tool(
+                            "get_changes",
+                            {"project_id": ctx.scope.project_id, "before": before, "after": after},
+                        )
                 symptom = _first_error_symptom(ctx.evidence.values())
                 if symptom:
                     ctx.call_tool("get_runbook", {"service": ctx.scope.services[0], "symptom": symptom})
@@ -316,10 +331,6 @@ def build_graph(ctx: Ctx) -> Any:
         if not ctx.budget.can_plan():
             kind = "wall_clock" if ctx.budget.deadline_passed() else "model_calls"
             return _budget_stop(BudgetExceeded(kind))
-        worst = ctx.model.worst_case_cost(ctx.view("decide", state.feedback), ctx.limits.max_output_tokens)
-        if worst > 0 and ctx.budget.cost_left() < 2 * worst:
-            return _budget_stop(BudgetExceeded("cost"))
-        ctx.budget.reserve_model(for_synthesis=False)
         try:
             raw = ctx.ask_model("decide", state.feedback)
         except BudgetExceeded as exc:
@@ -368,7 +379,6 @@ def build_graph(ctx: Ctx) -> Any:
         feedback: list[str] = []
         for attempt in range(MAX_REPAIRS + 1):
             try:
-                ctx.budget.reserve_model(for_synthesis=True)
                 raw = ctx.ask_model("synthesize", feedback)
                 return {"draft": ReportDraft.model_validate(raw), "next": "finalize"}
             except BudgetExceeded as exc:

@@ -176,3 +176,8 @@ def test_unterminated_private_key_markers_are_fast():
     started = time.monotonic()
     Sanitizer(KEY).clean("-----BEGIN PRIVATE KEY-----\n" * 7000)
     assert time.monotonic() - started < 1.0
+
+
+def test_unterminated_private_key_is_still_redacted():
+    text = Sanitizer(KEY).clean("before\n-----BEGIN PRIVATE KEY-----\nMIICANARYbody\nmore").text
+    assert text is not None and "CANARY" not in text and text.startswith("before")

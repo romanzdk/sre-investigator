@@ -38,9 +38,30 @@ SECRET_PARAM_NAMES = frozenset(
 _SECRET_PARAM = "|".join(re.escape(n) for n in sorted(SECRET_PARAM_NAMES, key=len, reverse=True))
 _KEYWORD = r"password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|session[_-]?id"
 
-_PEM = re.compile(
-    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z ]{0,40}PRIVATE KEY-----"
-)
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+PEM_MAX_LINES = 200
+
+
+def _redact_pem(text: str) -> tuple[str, int]:
+    """Linear line scan: a BEGIN marker starts redaction until its END marker or PEM_MAX_LINES lines."""
+    out: list[str] = []
+    count, inside = 0, 0
+    for line in text.split("\n"):
+        if inside:
+            inside -= 1
+            if _PEM_END.search(line):
+                inside = 0
+            continue
+        if _PEM_BEGIN.search(line):
+            out.append("[REDACTED PRIVATE KEY]")
+            count += 1
+            inside = 0 if _PEM_END.search(line) else PEM_MAX_LINES
+            continue
+        out.append(line)
+    return "\n".join(out), count
+
+
 _PREFIX_RULES = [
     re.compile(p)
     for p in (
@@ -162,7 +183,8 @@ class Sanitizer:
 
             return rx.sub(apply, s)
 
-        text = sub(_PEM, lambda m: "[REDACTED PRIVATE KEY]", text)
+        text, pem_count = _redact_pem(text)
+        count += pem_count
         for rx in _PREFIX_RULES:
             text = sub(rx, lambda m: REDACTED, text)
         for rx in _VALUE_RULES:

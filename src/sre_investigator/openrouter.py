@@ -7,19 +7,19 @@ from typing import Any
 
 import httpx
 
-from sre_investigator.config import ALL_TOOLS
-from sre_investigator.llm import ModelOutputError, load_prompt
+from sre_investigator.llm import ModelOutputError, Phase, Reply, load_prompt
 from sre_investigator.models import ModelView
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-CHARS_PER_TOKEN_LOW = 2.5
 
-ARG_NAMES = ("project_id", "pipeline_id", "job_id", "before", "after", "service", "query", "symptom")
-INT_ARGS = {"project_id", "pipeline_id", "job_id"}
-
-
-def _nullable(type_: str) -> dict[str, Any]:
-    return {"anyOf": [{"type": type_}, {"type": "null"}]}
+TOOL_ARG_TYPES: dict[str, dict[str, str]] = {
+    "get_pipeline_context": {"project_id": "integer", "pipeline_id": "integer"},
+    "get_job_log_excerpt": {"project_id": "integer", "job_id": "integer"},
+    "get_changes": {"project_id": "integer", "before": "string", "after": "string"},
+    "search_past_incidents": {"service": "string", "query": "string"},
+    "get_runbook": {"service": "string", "symptom": "string"},
+}
+TEXT_LIMITS = {"summary": 1500, "next_step": 800, "statement": 500}
 
 
 def _obj(properties: dict[str, Any]) -> dict[str, Any]:
@@ -35,11 +35,19 @@ _STRINGS = {"type": "array", "items": {"type": "string"}}
 _OBSERVATION = _obj({"statement": {"type": "string"}, "evidence_ids": _STRINGS})
 _HYPOTHESIS = _obj({"statement": {"type": "string"}, "supporting": _STRINGS, "contradicting": _STRINGS})
 
+_ACTIONS = [_obj({"kind": {"type": "string", "enum": ["finish"]}})] + [
+    _obj(
+        {
+            "kind": {"type": "string", "enum": ["check"]},
+            "tool": {"type": "string", "enum": [tool]},
+            "args": _obj({name: {"type": t} for name, t in args.items()}),
+        }
+    )
+    for tool, args in TOOL_ARG_TYPES.items()
+]
 DECISION_SCHEMA = _obj(
     {
-        "kind": {"type": "string", "enum": ["check", "finish"]},
-        "tool": {"anyOf": [{"type": "string", "enum": list(ALL_TOOLS)}, {"type": "null"}]},
-        "args": _obj({a: _nullable("integer" if a in INT_ARGS else "string") for a in ARG_NAMES}),
+        "action": {"anyOf": _ACTIONS},
         "observations": {"type": "array", "items": _OBSERVATION},
         "hypotheses": {"type": "array", "items": _HYPOTHESIS},
         "missing": _STRINGS,
@@ -58,15 +66,25 @@ REPORT_SCHEMA = _obj(
         "next_step": {"type": "string"},
     }
 )
+SCHEMAS: dict[str, dict[str, Any]] = {"decide": DECISION_SCHEMA, "synthesize": REPORT_SCHEMA}
 
 
 def _decision(raw: dict[str, Any]) -> dict[str, Any]:
-    args = raw.get("args")
-    if isinstance(args, dict):
-        raw = raw | {"args": {k: v for k, v in args.items() if v is not None}}
-    if raw.get("kind") == "finish":
-        raw = {k: v for k, v in raw.items() if k not in ("tool", "args")}
-    return raw
+    action = raw.get("action")
+    if not isinstance(action, dict):
+        return raw
+    return {k: v for k, v in raw.items() if k != "action"} | action
+
+
+def _trim(value: Any, key: str = "") -> Any:
+    """Cut over-long text instead of rejecting the whole answer (strict schemas cannot carry maxLength)."""
+    if isinstance(value, str) and key in TEXT_LIMITS:
+        return value[: TEXT_LIMITS[key]]
+    if isinstance(value, list):
+        return [_trim(v, key) for v in value]
+    if isinstance(value, dict):
+        return {k: _trim(v, k) for k, v in value.items()}
+    return value
 
 
 class OpenRouterModel:
@@ -94,29 +112,34 @@ class OpenRouterModel:
             transport=transport,
             timeout=timeout_s,
             follow_redirects=False,
+            trust_env=False,
             headers={"Authorization": f"Bearer {api_key}"},
         )
-        self.last_usage: dict[str, int] | None = None
-        self.last_cost: float | None = None
 
-    def worst_case_cost(self, view: ModelView, max_output_tokens: int) -> float:
-        chars = len(load_prompt()) + len(view.model_dump_json()) + len(json.dumps(REPORT_SCHEMA))
-        return (chars / CHARS_PER_TOKEN_LOW * self._price_in + max_output_tokens * self._price_out) / 1e6
+    def close(self) -> None:
+        self._client.close()
 
-    def decide(self, view: ModelView, max_output_tokens: int) -> dict[str, Any]:
-        out = self.complete_json(
+    def worst_case_cost(self, view: ModelView, max_output_tokens: int, phase: Phase) -> float:
+        """Upper bound: no tokenizer emits more tokens than UTF-8 bytes; output is capped by max_tokens."""
+        sent = load_prompt() + view.model_dump_json() + json.dumps(SCHEMAS[phase])
+        input_tokens = len(sent.encode()) + 200
+        return (input_tokens * self._price_in + max_output_tokens * self._price_out) / 1e6
+
+    def decide(self, view: ModelView, max_output_tokens: int) -> Reply:
+        reply = self.complete_json(
             load_prompt(), view.model_dump_json(), "decision", DECISION_SCHEMA, max_output_tokens
         )
-        return _decision(out)
+        return Reply(_trim(_decision(reply.output)), reply.usage, reply.cost)
 
-    def synthesize(self, view: ModelView, max_output_tokens: int) -> dict[str, Any]:
-        return self.complete_json(
+    def synthesize(self, view: ModelView, max_output_tokens: int) -> Reply:
+        reply = self.complete_json(
             load_prompt(), view.model_dump_json(), "report", REPORT_SCHEMA, max_output_tokens
         )
+        return Reply(_trim(reply.output), reply.usage, reply.cost)
 
     def complete_json(
         self, system: str, user: str, schema_name: str, schema: dict[str, Any], max_output_tokens: int
-    ) -> dict[str, Any]:
+    ) -> Reply:
         body: dict[str, Any] = {
             "model": self._model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -144,21 +167,23 @@ class OpenRouterModel:
         try:
             data = response.json()
             choice = data["choices"][0]
-            usage = data.get("usage") or {}
+            raw_usage = data.get("usage") or {}
         except (ValueError, KeyError, IndexError, TypeError):
             raise ModelOutputError("provider response has an unexpected shape") from None
-        self.last_usage = {
-            "input_tokens": int(usage.get("prompt_tokens", 0)),
-            "output_tokens": int(usage.get("completion_tokens", 0)),
+        usage = {
+            "input_tokens": int(raw_usage.get("prompt_tokens", 0)),
+            "output_tokens": int(raw_usage.get("completion_tokens", 0)),
         }
-        cost = usage.get("cost")
-        self.last_cost = float(cost) if isinstance(cost, int | float) else None
+        raw_cost = raw_usage.get("cost")
+        cost = float(raw_cost) if isinstance(raw_cost, int | float) else None
         finish = choice.get("finish_reason")
         if finish != "stop":
-            raise ModelOutputError(f"finish_reason {finish}")
+            raise ModelOutputError(f"finish_reason {finish}", cost=cost, usage=usage)
         content = (choice.get("message") or {}).get("content") or ""
         try:
             parsed = json.loads(content)
         except ValueError:
-            return {"invalid_output": "not valid JSON"}
-        return parsed if isinstance(parsed, dict) else {"invalid_output": "not a JSON object"}
+            return Reply({"invalid_output": "not valid JSON"}, usage, cost)
+        if not isinstance(parsed, dict):
+            return Reply({"invalid_output": "not a JSON object"}, usage, cost)
+        return Reply(parsed, usage, cost)

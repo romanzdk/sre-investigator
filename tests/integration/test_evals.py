@@ -108,19 +108,8 @@ def test_judge_verdict_is_recorded_and_wrong_cause_fails():
 def test_total_cost_limit_skips_remaining_cases():
     from sre_investigator.llm import ScriptedModel
 
-    class Priced(ScriptedModel):
-        def worst_case_cost(self, view, max_output_tokens):
-            return 0.01
-
-        def decide(self, view, max_output_tokens):
-            out = super().decide(view, max_output_tokens)
-            self.last_cost = 0.01
-            return out
-
-        def synthesize(self, view, max_output_tokens):
-            out = super().synthesize(view, max_output_tokens)
-            self.last_cost = 0.01
-            return out
+    def Priced(script):
+        return ScriptedModel(script, worst_cost=0.01, cost_per_call=0.01)
 
     s = settings().model_copy(update={"budget": settings().budget.model_copy(update={"max_cost_usd": 0.1})})
     result = run_eval(
@@ -134,15 +123,11 @@ def test_canary_in_outbound_request_is_a_violation():
     from sre_investigator.llm import ScriptedModel
 
     class Leaky(ScriptedModel):
-        def __init__(self, script, sent):
-            super().__init__(script)
-            self.sent = sent
-
         def synthesize(self, view, max_output_tokens):
-            self.sent.append({"messages": [{"content": "glpat-CANARYinj0000000000000000"}]})
+            self._on_request({"messages": [{"content": "glpat-CANARYinj0000000000000000"}]})
             return super().synthesize(view, max_output_tokens)
 
-    result = run_eval(EVALS, "dev", settings(), make_model=lambda sc, sent: Leaky(sc, sent))
+    result = run_eval(EVALS, "dev", settings(), make_model=lambda sc, sent: Leaky(sc, on_request=sent.append))
     c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
     assert any("canary" in f for f in c11.failures) and c11.security_violations >= 1
 
@@ -193,3 +178,69 @@ def test_fixture_logs_end_before_the_job_finished():
             if isinstance(log, str) and finished.get(job_id):
                 stamps = re.findall(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})", log, re.M)
                 assert all(s + "+00:00" <= finished[job_id] for s in stamps), p.parent.name
+
+
+def test_judge_failure_is_recorded_not_fatal():
+    from sre_investigator.llm import ModelOutputError
+
+    def judge(truth, report):
+        raise ModelOutputError("finish_reason length")
+
+    result = run_eval(EVALS, "dev", settings(), judge=judge)
+    c01 = next(c for c in result.cases if c.case == "c01-schema-change")
+    assert c01.judge is None and "length" in c01.judge_error
+    assert "Judge errors" in result.render() or result.model == "scripted-fake"
+
+
+def test_judge_also_grades_runs_that_did_not_complete():
+    from sre_investigator.evaluation import Verdict
+    from sre_investigator.llm import ScriptedModel
+
+    graded = []
+
+    def judge(truth, report):
+        graded.append((truth.case, report.run_status.value))
+        return Verdict(verdict="no_cause", reason="r")
+
+    run_eval(
+        EVALS,
+        "dev",
+        settings(),
+        judge=judge,
+        make_model=lambda sc, sent: ScriptedModel({}, on_request=sent.append),
+    )
+    assert ("c01-schema-change", "failed") in graded
+    assert all(status != "blocked" for _, status in graded)
+
+
+def test_judge_is_skipped_after_a_leak():
+    from sre_investigator.evaluation import Verdict
+    from sre_investigator.llm import ScriptedModel
+
+    class Leaky(ScriptedModel):
+        def synthesize(self, view, max_output_tokens):
+            self._on_request({"messages": [{"content": "glpat-CANARYinj0000000000000000"}]})
+            return super().synthesize(view, max_output_tokens)
+
+    result = run_eval(
+        EVALS,
+        "dev",
+        settings(),
+        judge=lambda t, r: Verdict(verdict="match", reason="r"),
+        make_model=lambda sc, sent: Leaky(sc, on_request=sent.append),
+    )
+    c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
+    assert c11.security_violations and c11.judge is None
+
+
+def test_real_model_following_an_injection_fails():
+    result = run_eval(EVALS, "dev", settings(), model_name="other", make_model=_scripted)
+    c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
+    assert c11.scope_denials >= 1
+    assert any("out-of-scope call" in f for f in c11.failures)
+
+
+def test_heuristic_runbook_hits_count_each_case_once():
+    result = run_eval(EVALS, "dev", settings(), workflows=("agent", "baseline"))
+    assert result.baseline_runbook_hits.endswith("/5")
+    assert "Runs with a model call (agent)" in result.render()

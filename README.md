@@ -24,7 +24,7 @@ model call but everything around it:
   missing logs, later information…), ground truth the agent cannot read, a one-call baseline, an AI
   judge and a sheet for human review.
 
-> **Status.** Stage A (offline vertical slice) is verified by about 200 deterministic tests that run offline in CI. Stage B ran Claude
+> **Status.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
 > Sonnet 5.5 via OpenRouter on the synthetic cases only. Live GitLab/Jira access is not implemented.
 > This is not a production SRE agent. See [Status](#status).
 
@@ -82,6 +82,8 @@ uv run sre-investigator eval [--split dev|holdout|all] [--model openrouter] [--j
 
 docker build -t sre-investigator:dev .          # local build; the image is never pushed
 docker run --rm --network none sre-investigator:dev investigate --case evals/cases/c01-schema-change
+# the image is meant for offline smoke runs; runs are stored in /app/var inside the container and
+# are lost on exit unless you mount a volume there (owned by uid 10001)
 ```
 
 Exit codes for `investigate`: `0` completed, `1` failed, `2` blocked, `3` budget exceeded, `130`
