@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.5"
+      - name: Install (from lockfile)
+        run: uv sync --frozen --python 3.13
+      - name: Lint
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+      - name: Types
+        run: uv run mypy
+      - name: Tests (offline, network blocked)
+        run: uv run pytest
+      - name: Scripted eval (software test, no model calls)
+        run: uv run sre-investigator eval --split all
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (not pushed)
+        run: docker build -t sre-investigator:ci .
+      - name: Offline smoke run
+        run: docker run --rm --network none sre-investigator:ci investigate --case evals/cases/c01-schema-change

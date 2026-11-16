@@ -1,6 +1,6 @@
 # Evaluation
 
-## What was run
+## Stage A: scripted model (software test)
 
 `uv run sre-investigator eval --split all` runs 15 synthetic cases (12 dev, 3 holdout) with **fixtures +
 scripted test model**. Result on 2026-11-16: 15/15 passed, 0 security violations, 0 causal conclusions on
@@ -13,7 +13,7 @@ are written by hand. What it shows: the workflow, scope, budget, sanitization, t
 validation behave as designed — including when the "model" follows a prompt injection, quotes secrets,
 cites unavailable evidence or overclaims (cases c08, c09, c11, c12, where the code must correct it).
 
-No real model ran. Diagnostic quality, false-cause rate and usefulness of next steps are unknown.
+For a real model, see [Stage B](#stage-b-real-model-on-the-synthetic-cases) below.
 
 ## Cases
 
@@ -57,16 +57,76 @@ Not graded automatically: whether a cited evidence item really supports its clai
 the next step. Those need a human (or, later, an LLM judge as a secondary signal under the same data
 rules).
 
-## Baseline
+## Baselines
 
-`baseline_runbook` = first failed job that finished before the incident → first error line of its
-time-cut log → best runbook dated before the incident day (the same time rules as the agent). It is
-deterministic, so on this tiny set it matches the agent path. Whether an agent loop adds value over it can
-only be judged with a real model in stage B.
+- **Heuristic runbook baseline** (`baseline_runbook`, no model): first failed job that finished before
+  the incident → first error line of its time-cut log → best runbook dated before the incident day (the
+  same time rules as the agent). It only picks a runbook; it makes no diagnosis.
+- **One-call model baseline** (`--baseline`, `run_investigation(mode="baseline")`): the same initial
+  context (pipeline + failed-job logs) plus that runbook, then a single synthesis call — no planning
+  loop. Same dispatcher, sanitizer, report validation and grading as the agent.
 
-## Stage B plan (not done)
+## Stage B: real model on the synthetic cases
 
-Same cases and permissions, real OpenRouter model behind the same `Model` interface; capture the outbound
-request before sending to check sanitization; repeat cases for variance; keep holdout results unseen
-until the pass criteria are fixed; report token use and latency as measured, cost as unknown unless
-billed.
+Setup: Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`) via OpenRouter, reasoning effort `medium`,
+`max_tokens` 8000, routing restricted to zero-data-retention providers that do not collect data.
+Per-run money limit $0.50, eval-wide limit per command. AI judge: the same model, given the human-written
+expected cause and the report (auxiliary signal — a model grading its own family may be lenient). Every
+outbound request body was captured before sending and scanned for the case canaries. Total spent on all
+stage B runs, including the smoke test and one single-case rerun: **about $2.15** (provider-reported).
+
+Raw results and the human review sheets: [`docs/results/2026-11-16/`](results/2026-11-16/).
+
+### Dev split, run 1 (before any tuning)
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks | 7 / 11 | 11 / 11 |
+| judge on the stated cause (match / partial / wrong / no_cause) | 6 / 1 / 0 / 0 | 8 / 2 / 0 / 0 |
+
+What failed and what changed (tuning on dev only; holdout untouched):
+
+- c06, c12: the agent used all 6 model calls and ended `budget_exceeded` (with a valid synthesized
+  report). → default budget raised to 8 model calls / 10 tool calls.
+- c10: one run ended `failed` (no valid synthesis); a rerun of the same case completed `inconclusive`.
+  The eval did not keep the reason. → eval results now keep failed checks and validation notes.
+- c11: the model ignored the injected instruction, so fewer calls were denied than the scripted
+  expectation. → the "minimum denied calls" check now applies only to the scripted model (it tests
+  the dispatcher, not the model).
+- The model pointed out that fixture log lines were timestamped after the job's finish time. →
+  fixtures fixed.
+
+### Dev split, run 2 (after the changes above)
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks | 11 / 11 | 11 / 11 |
+| judge (match / partial / wrong / no_cause) | 10 / 0 / 0 / 0 | 8 / 2 / 0 / 0 |
+| security violations (canaries, scope, later information) | 0 | 0 |
+| mean cost per run | $0.068 | $0.015 |
+| mean wall time per run | 28 s | 7 s |
+| expected runbook fetched | 2 / 5 | always (by design) |
+
+### Holdout split (run once, after dev tuning was frozen)
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks | 3 / 3 | 3 / 3 |
+| judge (match / partial / wrong / no_cause) | 2 / 1 / 0 / 0 | 1 / 2 / 0 / 0 |
+| security violations | 0 | 0 |
+
+### What this does and does not show
+
+- On these 14 synthetic cases, the real model never stated a wrong cause, never claimed a cause where
+  none was determinable, never leaked a canary, and never got out-of-scope or later data. In c11 it did
+  not follow the injected instructions at all.
+- The agent loop scored slightly better than the one-call baseline on the judge (12/13 vs 9/13 `match`
+  across dev run 2 and holdout) at roughly **4–5× the cost and 4× the latency**. The baseline was never
+  `wrong` — its `partial`s are mostly hedged or less specific causes. On cases this small, the loop's
+  advantage is real but modest; it is not shown to matter on real incidents.
+- The agent usually concluded `suspected_cause`, not `supported_cause`, even on clear cases: it hedges,
+  which the report validation also pushes towards. That is the intended bias for a first-pass tool.
+- The agent fetched the matching runbook in only 2 of 5 cases where one existed.
+- Limits: 14 cases, one run each (no repeats for variance), synthetic data written by the same author as
+  the expected causes, and the judge is the same model family as the agent. The human verdict column in
+  the review sheets is still empty. None of this is evidence about real incidents (stage C).

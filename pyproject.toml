@@ -1,15 +1,31 @@
 [project]
 name = "sre-investigator"
 version = "0.1.0"
-description = "Offline-first investigator for failed data pipelines (learning project, stage A)."
+description = "Evidence-first LLM investigator for failed CI/data pipelines: bounded LangGraph loop, scoped read-only tools, sanitization and an eval harness."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Roman Zydyk" }]
+keywords = ["llm", "agents", "langgraph", "sre", "incident-investigation", "evals", "ci", "pipelines"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "httpx>=0.28,<1",
     "langgraph>=1.2,<2",
     "langsmith>=0.14,<1",
     "pydantic>=2.14,<3",
 ]
+
+[project.urls]
+Repository = "https://github.com/romanzdk/sre-investigator"
+Documentation = "https://github.com/romanzdk/sre-investigator/tree/main/docs"
 
 [project.scripts]
 sre-investigator = "sre_investigator.cli:main"
