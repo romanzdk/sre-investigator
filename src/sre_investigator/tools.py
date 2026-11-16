@@ -101,20 +101,31 @@ LOG_TIMESTAMP = re.compile(
 
 
 def cut_log_after(log: str, until: datetime) -> tuple[str, int]:
-    """Drop log lines whose leading timestamp is after `until`. Timestamps without a zone count as UTC."""
+    """Drop log lines whose leading timestamp is after `until`, plus the untimestamped lines that follow them.
+
+    Timestamps without a zone count as UTC.
+    """
     kept, dropped = [], 0
+    late = False
     for line in log.split("\n"):
         m = LOG_TIMESTAMP.match(line)
         if m:
             try:
                 t = datetime.fromisoformat(m.group(1).replace(" ", "T"))
+                late = (t if t.tzinfo else t.replace(tzinfo=UTC)) > until
             except ValueError:
-                t = None
-            if t is not None and (t if t.tzinfo else t.replace(tzinfo=UTC)) > until:
-                dropped += 1
-                continue
+                pass
+        if late:
+            dropped += 1
+            continue
         kept.append(line)
     return "\n".join(kept), dropped
+
+
+def finished_before(value: Any, until: datetime) -> bool:
+    """A missing or zone-less time is unknown, so it does not count as before `until`."""
+    t = _time(value)
+    return t is not None and t <= until
 
 
 def log_excerpt(log: str) -> tuple[str, bool]:
@@ -203,7 +214,7 @@ class Dispatcher:
         fetched: Fetched | None = None
         try:
             fetched = run_with_timeout(
-                lambda: self._fetch(parsed), self._budget.timeout_for(self._limits.source_timeout_s)
+                lambda: self._fetch(parsed), self._budget.planning_timeout_for(self._limits.source_timeout_s)
             )
         except ToolDenied as exc:
             raise self._deny(tool, str(exc)) from None
@@ -267,8 +278,7 @@ class Dispatcher:
         return t is not None and t <= self.scope.time_until
 
     def _after_incident(self, value: Any) -> bool:
-        t = _time(value)
-        return t is not None and t > self.scope.time_until
+        return not finished_before(value, self.scope.time_until)
 
     def _fetch(self, args: Args) -> Fetched:
         src = self._source

@@ -16,7 +16,7 @@ from sre_investigator.llm import ScriptedModel
 from sre_investigator.models import InvestigationInput, Report
 from sre_investigator.sources import FixtureSource, RunbookStore, SourceUnavailable
 from sre_investigator.storage import Store
-from sre_investigator.tools import LOG_KEYWORDS
+from sre_investigator.tools import LOG_KEYWORDS, cut_log_after, finished_before
 from sre_investigator.tracing import MemoryTraceSink
 from sre_investigator.workflow import run_investigation
 
@@ -128,8 +128,12 @@ def baseline_runbook(case_dir: Path, settings: Settings, inp: InvestigationInput
     source = FixtureSource(case_dir)
     try:
         pipeline = source.pipeline(inp.project_id, inp.pipeline_id)
-        job = next(j for j in pipeline.get("jobs", []) if j.get("status") == "failed")
-        log = source.job_log(inp.project_id, job["id"])
+        job = next(
+            j
+            for j in pipeline.get("jobs", [])
+            if j.get("status") == "failed" and finished_before(j.get("finished_at"), inp.incident_time)
+        )
+        log, _ = cut_log_after(source.job_log(inp.project_id, job["id"]), inp.incident_time)
     except (SourceUnavailable, StopIteration):
         return None
     line = next((ln for ln in log.splitlines() if LOG_KEYWORDS.search(ln)), "")

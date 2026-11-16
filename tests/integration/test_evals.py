@@ -62,3 +62,18 @@ def test_baseline_is_reported():
     result = run_eval(EVALS, "dev", settings())
     assert result.baseline_runbook_hits is not None
     assert "baseline" in result.render().lower()
+
+
+def test_baseline_uses_the_same_time_cut(tmp_path):
+    from datetime import UTC, datetime
+
+    from sre_investigator.evaluation import baseline_runbook
+    from sre_investigator.models import InvestigationInput
+
+    case = json.loads((EVALS / "cases" / "c04-disk-full" / "case.json").read_text())
+    case["pipeline"]["jobs"][0]["finished_at"] = "2026-03-11T09:00:00+00:00"
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    inp = InvestigationInput(
+        project_id=101, pipeline_id=6004, incident_time=datetime(2026, 3, 10, 8, 10, tzinfo=UTC)
+    )
+    assert baseline_runbook(tmp_path, settings(), inp) is None

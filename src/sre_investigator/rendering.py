@@ -4,11 +4,14 @@ import re
 
 from sre_investigator.models import Report
 
+_AUTOLINK = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{0,20}://|www\.)")
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]()!<>|#])")
 
 
 def _md(text: str) -> str:
     """Model and source text is untrusted: escape Markdown so it cannot form links, images or tables."""
+    text = " ".join(text.splitlines())
+    text = _AUTOLINK.sub(lambda m: m.group().replace("://", "[:]//").replace("www.", "www[.]"), text)
     return _MD_SPECIAL.sub(r"\\\1", text)
 
 

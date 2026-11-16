@@ -49,7 +49,7 @@ TASK = (
 )
 OMITTED = "[content omitted for context size; cite by id]"
 MAX_REPAIRS = 1
-PRIMARY_TOOLS = frozenset({"get_pipeline_context", "get_job_log_excerpt", "get_changes"})
+CAUSE_TOOLS = frozenset({"get_job_log_excerpt", "get_changes"})
 Phase = Literal["decide", "synthesize"]
 NEXT_STEP = {
     RunStatus.BLOCKED: "Fix the blocker ({reason}) and run again.",
@@ -213,7 +213,9 @@ class Ctx:
         try:
             result = run_with_timeout(
                 lambda: call(view, self.limits.max_output_tokens),
-                self.budget.timeout_for(self.limits.model_timeout_s),
+                self.budget.planning_timeout_for(self.limits.model_timeout_s)
+                if phase == "decide"
+                else self.budget.timeout_for(self.limits.model_timeout_s),
             )
             usage = self.model.last_usage or {}
             for k, v in usage.items():
@@ -457,19 +459,19 @@ def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[st
         for h in draft.hypotheses
     ]
     conclusion = draft.conclusion
-    supported = [h for h in hypotheses if any(evidence[i].tool in PRIMARY_TOOLS for i in h.supporting)]
+    supported = [h for h in hypotheses if any(evidence[i].tool in CAUSE_TOOLS for i in h.supporting)]
     unopposed = [h for h in supported if not h.contradicting]
     if conclusion is Conclusion.SUPPORTED_CAUSE and len(unopposed) != 1:
         conclusion = Conclusion.SUSPECTED_CAUSE if supported else Conclusion.INCONCLUSIVE
         notes.append(
             f"conclusion downgraded from supported_cause to {conclusion.value}: needs exactly one "
-            "hypothesis backed by pipeline, log or change evidence and not contradicted"
+            "hypothesis backed by job-log or change evidence and not contradicted"
         )
     if conclusion is Conclusion.SUSPECTED_CAUSE and not supported:
         conclusion = Conclusion.INCONCLUSIVE
         notes.append(
             "conclusion downgraded from suspected_cause to inconclusive: no hypothesis is backed by "
-            "pipeline, log or change evidence"
+            "job-log or change evidence"
         )
     return draft.model_copy(
         update={"observations": observations, "hypotheses": hypotheses, "conclusion": conclusion}

@@ -38,7 +38,9 @@ SECRET_PARAM_NAMES = frozenset(
 _SECRET_PARAM = "|".join(re.escape(n) for n in sorted(SECRET_PARAM_NAMES, key=len, reverse=True))
 _KEYWORD = r"password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|session[_-]?id"
 
-_PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
+_PEM = re.compile(
+    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z ]{0,40}PRIVATE KEY-----"
+)
 _PREFIX_RULES = [
     re.compile(p)
     for p in (

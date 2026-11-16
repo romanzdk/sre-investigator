@@ -47,3 +47,14 @@ def test_timeout_never_exceeds_remaining_wall_clock():
     b = Budget(BudgetLimits(wall_clock_s=10, source_timeout_s=8), clock=clock)
     clock.t = 7
     assert b.timeout_for(8) == pytest.approx(3)
+
+
+def test_planning_calls_cannot_eat_the_synthesis_reserve():
+    clock = Clock()
+    b = Budget(BudgetLimits(wall_clock_s=300, model_timeout_s=60, source_timeout_s=10), clock=clock)
+    clock.t = 235
+    assert b.planning_timeout_for(60) == pytest.approx(5)
+    clock.t = 245
+    with pytest.raises(BudgetExceeded) as e:
+        b.reserve_tool()
+    assert e.value.kind == "wall_clock"

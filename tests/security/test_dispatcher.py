@@ -213,7 +213,7 @@ def test_log_lines_after_incident_are_cut(write_case):
     case = write_case(job_logs={"9001": log})
     ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
     assert "ERROR real" in ev.content and "LATER-LINE" not in ev.content
-    assert "1 log line(s) after incident time removed" in ev.content
+    assert "2 log line(s) after incident time removed" in ev.content
 
 
 def test_runbook_from_incident_day_is_excluded(case_dir, tmp_path):
@@ -247,3 +247,25 @@ def test_code_bug_in_source_is_not_hidden(case_dir):
 def test_reference_url_has_no_query(case_dir):
     ev = make(case_dir).call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
     assert "?" not in ev.ref_url
+
+
+def test_job_without_finish_time_is_excluded(write_case):
+    import copy
+
+    from conftest import SYNTHETIC_CASE
+
+    pipeline = copy.deepcopy(SYNTHETIC_CASE["pipeline"])
+    del pipeline["jobs"][0]["finished_at"]
+    data = json.loads(
+        make(write_case(pipeline=pipeline))
+        .call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
+        .content
+    )
+    assert data["failed_jobs"] == [] and data["failed_jobs_after_incident_time"] == 1
+
+
+def test_untimestamped_lines_after_a_late_line_are_cut(write_case):
+    log = "2026-03-10T08:05:00Z ERROR real\n2026-03-11T09:00:00Z ERROR later\nTraceback LATER-TRACE\n"
+    case = write_case(job_logs={"9001": log})
+    ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
+    assert "ERROR real" in ev.content and "LATER-TRACE" not in ev.content

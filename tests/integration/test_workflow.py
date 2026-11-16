@@ -321,7 +321,7 @@ def test_runbook_alone_cannot_support_a_cause(tmp_path, case_dir):
 
 def test_rival_supported_causes_are_downgraded(tmp_path, case_dir):
     s = synthesis()
-    s["hypotheses"].append({"statement": "Runner was broken.", "supporting": ["#1"], "contradicting": []})
+    s["hypotheses"].append({"statement": "Runner was broken.", "supporting": ["#2"], "contradicting": []})
     r = Run(tmp_path, case_dir, {"synthesis": [s]})
     assert r.report.conclusion == Conclusion.SUSPECTED_CAUSE
 
@@ -412,3 +412,8 @@ def test_reused_investigation_id_leaves_old_run_alone(tmp_path, case_dir):
         )
     assert last.run_status == RunStatus.FAILED
     assert store.get_run("a" * 32)["conclusion"] == "supported_cause"
+
+
+def test_pipeline_context_alone_cannot_support_a_cause(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis(supporting=("#1",))]})
+    assert r.report.conclusion == Conclusion.INCONCLUSIVE

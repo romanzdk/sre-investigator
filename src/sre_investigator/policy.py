@@ -40,6 +40,8 @@ class Budget:
 
     def reserve_tool(self) -> None:
         self._check_clock()
+        if self.remaining_s() <= self.synthesis_reserve_s():
+            raise BudgetExceeded("wall_clock")
         if self.tool_calls >= self.limits.max_tool_calls:
             raise BudgetExceeded("tool_calls")
         self.tool_calls += 1
@@ -62,6 +64,10 @@ class Budget:
 
     def timeout_for(self, per_call_s: float) -> float:
         return min(per_call_s, self.remaining_s())
+
+    def planning_timeout_for(self, per_call_s: float) -> float:
+        """Timeout for planning calls and tools: never eats into the time kept for synthesis."""
+        return max(0.0, min(per_call_s, self.remaining_s() - self.synthesis_reserve_s()))
 
     def snapshot(self) -> dict[str, Any]:
         return {

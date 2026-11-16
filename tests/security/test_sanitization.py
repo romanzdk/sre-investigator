@@ -168,3 +168,11 @@ def test_oversized_input_keeps_the_tail():
     assert cleaned.cut
     assert cleaned.text is not None and len(cleaned.text) <= 200_000
     assert cleaned.text.endswith("ERROR [REDACTED]")
+
+
+def test_unterminated_private_key_markers_are_fast():
+    import time
+
+    started = time.monotonic()
+    Sanitizer(KEY).clean("-----BEGIN PRIVATE KEY-----\n" * 7000)
+    assert time.monotonic() - started < 1.0
