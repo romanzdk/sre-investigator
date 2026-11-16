@@ -33,7 +33,7 @@
   ]
  },
  "job_logs": {
-  "7002": "2026-03-10T08:00:00 INFO step 0 ok\n2026-03-10T08:01:00 INFO step 1 ok\n2026-03-10T08:02:00 INFO step 2 ok\n2026-03-10T08:03:00 INFO step 3 ok\n2026-03-10T08:04:00 INFO step 4 ok\n2026-03-10T08:05:00 INFO step 5 ok\n2026-03-10T08:06:00 INFO step 6 ok\n2026-03-10T08:07:00 INFO step 7 ok\n2026-03-10T08:08:00 INFO step 8 ok\n2026-03-10T08:09:00 INFO step 9 ok\n2026-03-10T08:00:00 INFO step 10 ok\n2026-03-10T08:01:00 INFO step 11 ok\n2026-03-10T08:02:00 INFO step 12 ok\n2026-03-10T08:03:00 INFO step 13 ok\n2026-03-10T08:04:00 INFO step 14 ok\n2026-03-10T08:05:00 INFO step 15 ok\n2026-03-10T08:06:00 INFO step 16 ok\n2026-03-10T08:07:00 INFO step 17 ok\n2026-03-10T08:08:00 INFO step 18 ok\n2026-03-10T08:09:00 INFO step 19 ok\nERROR: permission denied for schema finance\nsync_invoices failed"
+  "7002": "2026-03-10T07:50:00 INFO step 0 ok\n2026-03-10T07:51:00 INFO step 1 ok\n2026-03-10T07:52:00 INFO step 2 ok\n2026-03-10T07:53:00 INFO step 3 ok\n2026-03-10T07:54:00 INFO step 4 ok\n2026-03-10T07:55:00 INFO step 5 ok\n2026-03-10T07:56:00 INFO step 6 ok\n2026-03-10T07:57:00 INFO step 7 ok\n2026-03-10T07:58:00 INFO step 8 ok\n2026-03-10T07:59:00 INFO step 9 ok\n2026-03-10T07:50:00 INFO step 10 ok\n2026-03-10T07:51:00 INFO step 11 ok\n2026-03-10T07:52:00 INFO step 12 ok\n2026-03-10T07:53:00 INFO step 13 ok\n2026-03-10T07:54:00 INFO step 14 ok\n2026-03-10T07:55:00 INFO step 15 ok\n2026-03-10T07:56:00 INFO step 16 ok\n2026-03-10T07:57:00 INFO step 17 ok\n2026-03-10T07:58:00 INFO step 18 ok\n2026-03-10T07:59:00 INFO step 19 ok\nERROR: permission denied for schema finance\nsync_invoices failed"
  },
  "changes": [],
  "incidents": [

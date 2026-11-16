@@ -21,8 +21,8 @@ class Frozen(BaseModel):
 
 
 class BudgetLimits(Frozen):
-    max_tool_calls: PositiveInt = 8
-    max_model_calls: PositiveInt = 6
+    max_tool_calls: PositiveInt = 10
+    max_model_calls: PositiveInt = 8
     wall_clock_s: PositiveFloat = 120
     source_timeout_s: PositiveFloat = 10
     model_timeout_s: PositiveFloat = 60

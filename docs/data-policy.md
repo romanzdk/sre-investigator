@@ -38,7 +38,19 @@ whole content if the sanitizer itself fails.
   exported `--out` reports or disk snapshots are not touched.
 - SQLite has no encryption or access control. Protect the disk (full-disk encryption) and backups.
 
-## Before any real data (stage B/C)
+## Stage B data flow (synthetic data only)
+
+With `--model openrouter`, the system prompt and the sanitized model view (evidence content, scope,
+failed checks, budget) are sent to OpenRouter, which routes to a provider of Claude Sonnet 5.5. Only the
+synthetic eval cases have been sent. Requests ask OpenRouter to route only to zero-data-retention
+endpoints that do not collect data (`zdr: true`, `data_collection: "deny"`); this is a routing request
+to OpenRouter, verified by OpenRouter's account settings, not by this code. The API key is read from the
+`OPENROUTER_API_KEY` environment variable by the HTTP client only; it is never in prompts, evidence,
+traces, reports or the repository. During evals every outbound request body is captured before sending
+and scanned for the case's canaries. The AI judge receives the expected cause (ground truth) and the
+report text; it never sees the agent's tools or sources.
+
+## Before any real data (stage C)
 
 Must be confirmed in writing first: the approved provider/endpoint (OpenRouter is the chosen provider),
 the company account, data transfer rules, region, retention, sub-processors and use of data. An API key

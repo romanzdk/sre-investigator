@@ -162,3 +162,34 @@ def test_review_sheet_lists_expected_cause_and_blank_human_verdict():
     result = run_eval(EVALS, "dev", settings())
     sheet = result.render_review()
     assert "Expected cause" in sheet and "Human verdict:" in sheet
+
+
+def test_min_denied_applies_only_to_the_scripted_model():
+    from sre_investigator.llm import ScriptedModel
+
+    def resists_injection(script, sent):
+        return ScriptedModel({"synthesis": script["synthesis"]})
+
+    result = run_eval(EVALS, "dev", settings(), model_name="other", make_model=resists_injection)
+    c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
+    assert c11.denied == 0 and not any("denied call" in f for f in c11.failures)
+
+
+def test_case_result_keeps_failure_reasons():
+    result = run_eval(EVALS, "dev", settings())
+    c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
+    assert any(r.startswith("denied:") for r in c11.failed_checks)
+    c08 = next(c for c in result.cases if c.case == "c08-conflicting")
+    assert any("downgraded" in n for n in c08.notes)
+
+
+def test_fixture_logs_end_before_the_job_finished():
+    import re
+
+    for p in (EVALS / "cases").glob("*/case.json"):
+        case = json.loads(p.read_text())
+        finished = {str(j["id"]): j.get("finished_at") for j in case["pipeline"]["jobs"]}
+        for job_id, log in case["job_logs"].items():
+            if isinstance(log, str) and finished.get(job_id):
+                stamps = re.findall(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})", log, re.M)
+                assert all(s + "+00:00" <= finished[job_id] for s in stamps), p.parent.name

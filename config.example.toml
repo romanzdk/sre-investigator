@@ -8,8 +8,8 @@ retention_days = 14
 # allowed_tools = ["get_pipeline_context", "get_job_log_excerpt", "get_changes", "search_past_incidents", "get_runbook"]
 
 [budget]
-max_tool_calls = 8
-max_model_calls = 6
+max_tool_calls = 10
+max_model_calls = 8
 wall_clock_s = 120
 source_timeout_s = 10
 model_timeout_s = 60

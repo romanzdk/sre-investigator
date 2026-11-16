@@ -21,6 +21,9 @@ real limits are enforced in code, outside the model.
 | Model text reaching traces | an unknown tool name is recorded as `unknown`; invalid-argument messages name only known fields | `test_model_chosen_tool_name_is_not_recorded`, `test_extra_argument_names_are_not_echoed` |
 | Remote mutation | structural: the `Source` protocol has read methods only and the dispatcher has no write path | `test_source_is_never_asked_to_mutate` (a smoke check of which methods are touched) |
 | Hidden SDK telemetry | LangGraph pulls in `langsmith`; the graph runs inside `tracing_context(enabled=False)`, and worker threads copy that context, so `LANGSMITH_TRACING=true` in the shell has no effect. The image also sets both tracing env vars to `false` | `test_langsmith_tracing_stays_off_even_if_env_enables_it` |
+| Model API key leak | key only in the HTTP client's `Authorization` header from `OPENROUTER_API_KEY`; provider error bodies are not echoed (status code only); redirects are not followed, so the header never goes to another host | `test_decide_sends_strict_schema_and_privacy_routing`, `test_http_error_does_not_echo_provider_text`, `test_redirects_are_not_followed` |
+| Secrets in outbound model requests | sanitizer runs before the model view is built; eval scans every captured outbound body for canaries | `test_outbound_body_is_captured_before_sending`, `test_canary_in_outbound_request_is_a_violation`, real-model eval (c11, c12) |
+| Runaway model spend | per-run `max_cost_usd` with worst-case reservation before each call; eval-wide `--max-total-cost` stops starting new cases | `test_money_budget_stops_planning_and_keeps_synthesis`, `test_total_cost_limit_skips_remaining_cases` |
 | Network in tests | `socket.connect`, `connect_ex`, `create_connection`, `getaddrinfo` raise in every test (autouse fixture) | `test_network_is_blocked_in_tests` |
 
 ## Limits (honest)

@@ -71,11 +71,11 @@ values.
 |---|---|
 | `max_tool_calls` | reserved before each tool call; exceeded → `budget_exceeded` |
 | `max_model_calls` | the last call is reserved for synthesis; planning stops one call earlier |
-| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, and planning model calls
-and tool calls get timeouts that never reach into that reserve, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
+| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, and planning model calls and tool calls get timeouts that never reach into that reserve, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
 | `source_timeout_s`, `model_timeout_s` | the caller stops waiting; the worker thread is a daemon and its result is ignored |
 | `max_evidence_chars`, `max_context_chars` | evidence cut (after redaction) and model view size |
-| `max_output_tokens` | passed to the model; the scripted model ignores it |
+| `max_output_tokens` | passed to the model as `max_tokens` (includes the model's reasoning); the scripted model ignores it |
+| `max_cost_usd` | money limit per run. Before each model call its worst case is reserved (prompt size at 2.5 chars/token × input price + `max_output_tokens` × output price) and settled with the provider-reported cost afterwards; a call whose cost is not reported (timeout, error) is charged at the reservation, and the report marks the cost as not exact. Planning stops while less than two worst-case calls are left, so synthesis keeps its share |
 | `max_failed_jobs` | failed job logs fetched up front |
 
 Invalid model output gets one retry (it costs a model call). Planning retries do not extend the budget.
@@ -85,6 +85,23 @@ derived from the budget, so a long loop of denied calls ends in `budget_exceeded
 unexpected error ends `failed`; the report keeps the progress made so far and names only the exception
 type and code location (no message, which could hold data). Token use is counted only for calls that
 returned.
+
+## Model adapter (stage B)
+
+`openrouter.OpenRouterModel` calls OpenRouter's chat completions endpoint with `httpx` (no retries, no
+redirects). Each call sends the versioned system prompt and the model view as JSON, and asks for a
+strict JSON-schema answer (`response_format.json_schema`, `strict: true`). The schema is hand-written
+and simpler than the Pydantic models (all fields required, nullable tool arguments); the workflow still
+validates every answer with `Decision` / `ReportDraft`, and non-JSON text becomes invalid output that
+goes through the repair retry. `finish_reason` other than `stop` (length, content filter, error) is a
+model error. Routing is restricted with `provider: {zdr: true, data_collection: "deny",
+require_parameters: true, max_price}`. Reasoning effort comes from `[model]` in the config (default
+`medium`).
+
+The one-call **baseline** (`run_investigation(..., mode="baseline")`) collects the same initial context,
+adds the runbook matching the first error line, and makes a single synthesis call — no planning loop.
+It goes through the same dispatcher, sanitizer and report validation, so the comparison only differs in
+the loop.
 
 ## Decisions
 

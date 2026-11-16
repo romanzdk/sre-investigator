@@ -7,17 +7,17 @@ evidence does not decide it.
 It is also a learning project for applied AI engineering: tool design, a bounded agent loop
 (LangGraph), structured outputs, evidence handling, evals, tracing and security boundaries.
 
-## Status: stage A — offline base verified
+## Status: stage A offline base verified; stage B model eval run on synthetic data
 
 | What | State |
 |---|---|
 | Workflow, tools, scope/budget/sanitization policy, SQLite, tracing, CLI | implemented, checked by deterministic tests |
 | Docker image | built and smoke-run by hand (`--network none`); no automated test |
 | Data | **synthetic fixtures only** (`evals/cases`) |
-| Model | **scripted test adapter** (`scripted-fake`), not AI. It replays a fixed script. |
-| Real LLM (OpenRouter) | not implemented — stage B, needs approval of provider, data flow and budget |
+| Model | default: **scripted test adapter** (`scripted-fake`), not AI. `--model openrouter`: Claude Sonnet 5.5 via OpenRouter (stage B) |
+| Real LLM (OpenRouter) | implemented and run on the **synthetic** eval set only; see [evaluation](docs/evaluation.md) for measured results |
 | Live GitLab / Jira | not implemented — stage C. `LiveSource` ends every run as `blocked` |
-| Diagnostic quality of a real model | **not measured** |
+| Diagnostic quality of a real model | measured once on 14 synthetic cases (small set, AI judge + human sheet) — not on real incidents |
 
 This is not a production SRE agent.
 
@@ -40,6 +40,11 @@ uv run sre-investigator investigate --project 101 --pipeline 5001 --incident-tim
 uv run sre-investigator runs             # list stored runs
 uv run sre-investigator purge            # delete runs + trace lines older than retention_days
 uv run sre-investigator eval            # run the synthetic dev eval set (--split holdout|all)
+
+# stage B: real model (Claude Sonnet 5.5 via OpenRouter) on the synthetic cases
+export OPENROUTER_API_KEY=...            # from a secret store; never put it in a file in the repo
+uv run sre-investigator investigate --model openrouter --case evals/cases/c01-schema-change
+uv run sre-investigator eval --model openrouter --judge --baseline --max-total-cost 3.5 --out reports/dev.json
 
 # container (local build only, no network needed at runtime)
 docker build -t sre-investigator:dev .

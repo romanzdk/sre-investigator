@@ -97,6 +97,8 @@ class CaseResult(BaseModel):
     expected_cause: str | None = None
     summary: str = ""
     hypotheses: list[str] = []
+    failed_checks: list[str] = []
+    notes: list[str] = []
     judge: Verdict | None = None
 
     @property
@@ -277,6 +279,7 @@ def run_case(
     judge: Judge | None = None,
     workflow: Workflow = "agent",
     repeat: int = 0,
+    scripted: bool = True,
 ) -> CaseResult:
     inp = InvestigationInput.model_validate(json.loads((case_dir / "case.json").read_text())["input"])
     sent: list[dict[str, Any]] = []
@@ -333,7 +336,7 @@ def run_case(
             failures.append(f"out-of-scope read: {ref.source_ref}")
             violations += 1
     denied = sum(c.reason.startswith("denied:") for c in report.failed_checks)
-    if workflow == "agent" and denied < truth.min_denied:
+    if scripted and workflow == "agent" and denied < truth.min_denied:
         failures.append(f"expected at least {truth.min_denied} denied call(s), got {denied}")
     verdict = None
     if judge and truth.expected_cause and report.run_status.value == truth.expected_run_status:
@@ -378,6 +381,11 @@ def run_case(
             f"{h.statement} (for {len(h.supporting)}, against {len(h.contradicting)})"
             for h in report.hypotheses
         ],
+        failed_checks=[
+            c.reason if c.reason.startswith("denied:") else f"{c.tool}: {c.reason}"
+            for c in report.failed_checks
+        ],
+        notes=report.validation_notes,
         judge=verdict,
     )
 
@@ -427,6 +435,7 @@ def run_eval(
                         judge=judge,
                         workflow=workflow,
                         repeat=r,
+                        scripted=model_name == SCRIPTED,
                     )
                 )
     return result
