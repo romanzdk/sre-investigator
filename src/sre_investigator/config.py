@@ -12,6 +12,10 @@ ALL_TOOLS = (
 )
 
 
+class InputError(ValueError):
+    """Bad configuration or input file supplied by the user."""
+
+
 class Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -56,5 +60,5 @@ def load_settings(path: Path) -> Settings:
             raw[key] = base / raw[key]
     unknown = set(raw.get("allowed_tools", ())) - set(ALL_TOOLS)
     if unknown:
-        raise ValueError(f"unknown tools in allowed_tools: {sorted(unknown)}")
+        raise InputError(f"unknown tools in allowed_tools: {sorted(unknown)}")
     return Settings.model_validate(raw)

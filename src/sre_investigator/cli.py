@@ -3,13 +3,15 @@ import json
 import os
 import signal
 import sys
+import tomllib
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
 
 from pydantic import ValidationError
 
-from sre_investigator.config import load_settings
+from sre_investigator.config import InputError, load_settings
 from sre_investigator.llm import ScriptedModel
 from sre_investigator.models import InvestigationInput, RunStatus
 from sre_investigator.rendering import render_json, render_markdown
@@ -92,6 +94,8 @@ def _investigate(args: argparse.Namespace) -> int:
     script: dict[str, object] = {}
     if args.case:
         case = json.loads((args.case / "case.json").read_text())
+        if not isinstance(case, dict) or "input" not in case:
+            raise UsageError("case.json has no 'input' section")
         inp = InvestigationInput.model_validate(case["input"])
         source = FixtureSource(args.case)
         script_path = args.script or args.case.parent.parent / "fake_scripts" / f"{args.case.name}.json"
@@ -101,10 +105,12 @@ def _investigate(args: argparse.Namespace) -> int:
     else:
         if args.pipeline is None or args.incident_time is None:
             raise UsageError("--project needs --pipeline and --incident-time")
+        try:
+            incident_time = datetime.fromisoformat(args.incident_time)
+        except ValueError:
+            raise UsageError(f"--incident-time is not an ISO timestamp: {args.incident_time!r}") from None
         inp = InvestigationInput(
-            project_id=args.project,
-            pipeline_id=args.pipeline,
-            incident_time=datetime.fromisoformat(args.incident_time),
+            project_id=args.project, pipeline_id=args.pipeline, incident_time=incident_time
         )
         source = LiveSource()
     store = Store(settings.db_path)
@@ -128,13 +134,12 @@ def _investigate(args: argparse.Namespace) -> int:
 
 
 def _runs(args: argparse.Namespace) -> int:
-    store = Store(load_settings(args.config).db_path)
-    for r in store.list_runs(args.limit):
-        print(
-            f"{r['started_at']}  {r['id']}  {r['status']:<15} {r['conclusion'] or '-':<16} "
-            f"project={r['project_id']} pipeline={r['pipeline_id']} {r['source_mode']}/{r['model_mode']}"
-        )
-    store.close()
+    with closing(Store(load_settings(args.config).db_path)) as store:
+        for r in store.list_runs(args.limit):
+            print(
+                f"{r['started_at']}  {r['id']}  {r['status']:<15} {r['conclusion'] or '-':<16} "
+                f"project={r['project_id']} pipeline={r['pipeline_id']} {r['source_mode']}/{r['model_mode']}"
+            )
     return 0
 
 
@@ -143,11 +148,15 @@ def _purge(args: argparse.Namespace) -> int:
     days = settings.retention_days if args.older_than_days is None else args.older_than_days
     if days < 0:
         raise UsageError("--older-than-days must be 0 or more")
-    store = Store(settings.db_path)
-    runs = store.purge(timedelta(days=days))
-    store.close()
-    lines = purge_trace(settings.trace_path, datetime.now(UTC) - timedelta(days=days))
+    with closing(Store(settings.db_path)) as store:
+        try:
+            runs = store.purge(timedelta(days=days))
+        finally:
+            lines = purge_trace(settings.trace_path, datetime.now(UTC) - timedelta(days=days))
+        vacuumed = store.vacuum()
     print(f"purged {runs} run(s) and {lines} trace line(s) older than {days} day(s)")
+    if not vacuumed:
+        print("VACUUM failed (database busy or disk full): rows are deleted, space not reclaimed.")
     print("Report files written with --out and existing backups are not touched.")
     return 0
 
@@ -155,6 +164,10 @@ def _purge(args: argparse.Namespace) -> int:
 def _eval(args: argparse.Namespace) -> int:
     from sre_investigator.evaluation import run_eval
 
+    if args.split != "dev":
+        print(
+            "note: holdout cases included; do not tune prompts or scripts on these results", file=sys.stderr
+        )
     result = run_eval(args.root, args.split, load_settings(args.config))
     print(result.render())
     if args.out:
@@ -168,7 +181,17 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {"investigate": _investigate, "runs": _runs, "purge": _purge, "eval": _eval}
     try:
         return handlers[args.command](args)
-    except (UsageError, ValidationError, OSError, ValueError) as exc:
+    except (
+        UsageError,
+        InputError,
+        ValidationError,
+        json.JSONDecodeError,
+        tomllib.TOMLDecodeError,
+        FileNotFoundError,
+        IsADirectoryError,
+        NotADirectoryError,
+        PermissionError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
 

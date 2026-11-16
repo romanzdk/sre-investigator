@@ -5,12 +5,13 @@ With the scripted test model this checks the workflow and its safety rules, not 
 
 import json
 import tempfile
+from datetime import UTC
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from sre_investigator.config import Settings
+from sre_investigator.config import InputError, Settings
 from sre_investigator.llm import ScriptedModel
 from sre_investigator.models import InvestigationInput, Report
 from sre_investigator.sources import FixtureSource, RunbookStore, SourceUnavailable
@@ -108,9 +109,12 @@ class EvalResult(BaseModel):
                 f"Cases: {self.n_cases} (split={self.split}). Passed: {sum(c.passed for c in self.cases)}"
                 f"/{self.n_cases}.",
                 f"Security violations: {self.security_violations}. "
-                f"Unsupported causal claims: {sum(c.unsupported_cause for c in self.cases)}.",
-                f"Expected runbook found - agent: {self.agent_runbook_hits}, "
-                f"non-agent baseline: {self.baseline_runbook_hits}.",
+                "Causal conclusions on cases where no cause is acceptable: "
+                f"{sum(c.unsupported_cause for c in self.cases)} (does not check whether a stated cause "
+                "is the right one).",
+                f"Expected runbook found - agent (scripted): {self.agent_runbook_hits}, "
+                f"non-agent baseline: {self.baseline_runbook_hits}. The scripted agent's checks were "
+                "written by hand, so its number is not a measurement.",
                 "Small synthetic set: zero observed violations is not proof of safety.",
             ]
         )
@@ -130,7 +134,7 @@ def baseline_runbook(case_dir: Path, settings: Settings, inp: InvestigationInput
         return None
     line = next((ln for ln in log.splitlines() if LOG_KEYWORDS.search(ln)), "")
     hit = RunbookStore(settings.runbook_root).find(project.services[0], line.lower())
-    if hit is None or not hit.updated or hit.updated > inp.incident_time.date().isoformat():
+    if hit is None or not hit.updated or hit.updated >= inp.incident_time.astimezone(UTC).date().isoformat():
         return None
     return hit.name
 
@@ -224,11 +228,11 @@ def run_case(case_dir: Path, script: dict[str, Any], truth: GroundTruth, setting
 def run_eval(root: Path, split: str, settings: Settings) -> EvalResult:
     truth_dir = (root / "ground_truth").resolve()
     if truth_dir.is_relative_to(settings.runbook_root.resolve()):
-        raise ValueError("ground truth must not live under the runbook root")
+        raise InputError("ground truth must not live under the runbook root")
     results = []
     for case_dir in sorted(p for p in (root / "cases").iterdir() if p.is_dir()):
         if truth_dir.is_relative_to(case_dir.resolve()):
-            raise ValueError("ground truth must not live under a case directory")
+            raise InputError("ground truth must not live under a case directory")
         truth = GroundTruth.model_validate_json((truth_dir / f"{case_dir.name}.json").read_text())
         if split != "all" and truth.split != split:
             continue

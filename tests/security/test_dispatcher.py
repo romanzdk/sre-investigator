@@ -60,7 +60,7 @@ def test_denied_calls(case_dir, tool, args, reason):
     d = make(case_dir)
     with pytest.raises(ToolDenied, match=reason):
         d.call(tool, args)
-    assert d.failed_checks[-1].tool == tool
+    assert d.failed_checks[-1].tool == (tool if tool != "run_shell" else "unknown")
 
 
 def test_identical_check_is_not_repeated(case_dir):
@@ -144,11 +144,12 @@ def test_source_is_never_asked_to_mutate(case_dir):
     assert set(calls) <= {"kind", "pipeline", "job", "job_log", "changes", "incidents"}
 
 
-def test_log_with_forbidden_data_is_withheld(write_case):
-    case = write_case(job_logs={"9001": "ERROR card 4111 1111 1111 1111 rejected"})
+def test_log_line_with_forbidden_data_is_withheld(write_case):
+    case = write_case(job_logs={"9001": "ERROR card 4111 1111 1111 1111 rejected\nERROR real cause"})
     ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
-    assert ev.status == EvidenceStatus.WITHHELD
-    assert ev.content is None and ev.detail == "forbidden:payment_card"
+    assert ev.status == EvidenceStatus.OK
+    assert "4111" not in ev.content and "ERROR real cause" in ev.content
+    assert ev.detail == "1 line(s) withheld by data policy"
 
 
 def _runbook_root(tmp_path, updated_line):
@@ -174,3 +175,75 @@ def test_undated_runbook_is_excluded(case_dir, tmp_path):
         "get_runbook", {"service": "orders-etl", "symptom": "missing column"}
     )
     assert "BODY-TEXT" not in ev.content and "excluded" in ev.content
+
+
+def test_model_chosen_tool_name_is_not_recorded(case_dir):
+    seen = []
+    d = make(case_dir)
+    d._on_call = lambda tool, status, s: seen.append(tool)
+    with pytest.raises(ToolDenied):
+        d.call("glpat-CANARYaaaaBBBBccccDDDD1234 " * 50, {})
+    assert d.failed_checks[-1].tool == "unknown" and seen == ["unknown"]
+
+
+def test_extra_argument_names_are_not_echoed(case_dir):
+    d = make(case_dir)
+    with pytest.raises(ToolDenied):
+        d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001, "CANARYkey": 1})
+    assert "CANARY" not in d.failed_checks[-1].reason
+
+
+def test_jobs_finished_after_incident_are_excluded(write_case):
+    import copy
+
+    from conftest import SYNTHETIC_CASE
+
+    pipeline = copy.deepcopy(SYNTHETIC_CASE["pipeline"])
+    pipeline["jobs"][0]["finished_at"] = "2026-03-10T09:30:00+00:00"
+    d = make(write_case(pipeline=pipeline))
+    ev = d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
+    data = json.loads(ev.content)
+    assert data["failed_jobs"] == [] and data["failed_jobs_after_incident_time"] == 1
+    log = d.call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
+    assert "excluded" in log.content and "discount_code" not in log.content
+
+
+def test_log_lines_after_incident_are_cut(write_case):
+    log = "2026-03-10T08:05:00Z ERROR real\n2026-03-10T09:00:00Z ERROR LATER-LINE\nplain line"
+    case = write_case(job_logs={"9001": log})
+    ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
+    assert "ERROR real" in ev.content and "LATER-LINE" not in ev.content
+    assert "1 log line(s) after incident time removed" in ev.content
+
+
+def test_runbook_from_incident_day_is_excluded(case_dir, tmp_path):
+    root = _runbook_root(tmp_path, "updated: 2026-03-10\n")
+    ev = make(case_dir, runbook_root=root).call(
+        "get_runbook", {"service": "orders-etl", "symptom": "missing column"}
+    )
+    assert "BODY-TEXT" not in ev.content
+
+
+def test_naive_timestamps_count_as_undated(write_case):
+    changes = [{"sha": "bbbbbbb", "committed_at": "2026-03-10T07:00:00", "title": "naive"}]
+    ev = make(write_case(changes=changes)).call(
+        "get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"}
+    )
+    assert ev.status == EvidenceStatus.OK and "naive" not in ev.content
+    assert "undated or after incident time" in ev.content
+
+
+def test_code_bug_in_source_is_not_hidden(case_dir):
+    class Buggy(FixtureSource):
+        def pipeline(self, project_id, pipeline_id):
+            raise KeyError("bug")
+
+    with pytest.raises(KeyError):
+        make(case_dir, source=Buggy(case_dir)).call(
+            "get_pipeline_context", {"project_id": 101, "pipeline_id": 5001}
+        )
+
+
+def test_reference_url_has_no_query(case_dir):
+    ev = make(case_dir).call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
+    assert "?" not in ev.ref_url

@@ -99,7 +99,6 @@ class Evidence(Strict):
     truncated: bool = False
     redactions: int = 0
     policy_version: str
-    untrusted: bool = True
 
 
 class Observation(Strict):
@@ -115,7 +114,7 @@ class Hypothesis(Strict):
 
 class Decision(Strict):
     kind: Literal["check", "finish"]
-    tool: str | None = None
+    tool: str | None = Field(default=None, max_length=64)
     args: dict[str, Any] = {}
     observations: list[Observation] = []
     hypotheses: list[Hypothesis] = []
@@ -186,3 +185,4 @@ class ModelView(Strict):
     failed_checks: list[FailedCheck]
     budget: dict[str, Any]
     prompt_version: str
+    feedback: list[str] = []

@@ -1,6 +1,15 @@
 """Report renderers. V1 only renders; nothing is sent anywhere."""
 
+import re
+
 from sre_investigator.models import Report
+
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]()!<>|#])")
+
+
+def _md(text: str) -> str:
+    """Model and source text is untrusted: escape Markdown so it cannot form links, images or tables."""
+    return _MD_SPECIAL.sub(r"\\\1", text)
 
 
 def render_json(report: Report) -> str:
@@ -27,17 +36,17 @@ def render_markdown(report: Report) -> str:
         "",
         "## Summary",
         "",
-        report.summary,
+        _md(report.summary),
         "",
         "## Observations (shown by evidence)",
         "",
-        *([f"- {o.statement} [{_ids(o.evidence_ids)}]" for o in report.observations] or ["- none"]),
+        *([f"- {_md(o.statement)} [{_ids(o.evidence_ids)}]" for o in report.observations] or ["- none"]),
         "",
         "## Hypotheses (not proven)",
         "",
         *(
             [
-                f"- {h.statement}\n  - for: {_ids(h.supporting)}\n  - against: {_ids(h.contradicting)}"
+                f"- {_md(h.statement)}\n  - for: {_ids(h.supporting)}\n  - against: {_ids(h.contradicting)}"
                 for h in report.hypotheses
             ]
             or ["- none"]
@@ -45,20 +54,20 @@ def render_markdown(report: Report) -> str:
         "",
         "## Missing evidence and failed checks",
         "",
-        *[f"- missing: {x}" for x in report.missing_evidence],
-        *[f"- {c.tool}: {c.reason}" for c in report.failed_checks],
+        *[f"- missing: {_md(x)}" for x in report.missing_evidence],
+        *[f"- {_md(c.tool)}: {_md(c.reason)}" for c in report.failed_checks],
         *(["- none"] if not report.missing_evidence and not report.failed_checks else []),
         "",
         "## Suggested next step (for a human, not executed)",
         "",
-        report.next_step,
+        _md(report.next_step),
         "",
         "## References",
         "",
         "| evidence | tool | status | source |",
         "|---|---|---|---|",
         *[
-            f"| `{r.evidence_id}` | {r.tool} | {r.status.value} | {r.ref_url or r.source_ref} |"
+            f"| `{r.evidence_id}` | {r.tool} | {r.status.value} | {_md(r.ref_url or r.source_ref)} |"
             for r in report.references
         ],
         "",
@@ -73,6 +82,6 @@ def render_markdown(report: Report) -> str:
         *[f"- {x}" for x in report.limitations],
     ]
     if report.validation_notes:
-        lines += ["", "## Validation notes", "", *[f"- {x}" for x in report.validation_notes]]
+        lines += ["", "## Validation notes", "", *[f"- {_md(x)}" for x in report.validation_notes]]
     lines += ["", "Versions: " + ", ".join(f"{k}={v}" for k, v in sorted(report.versions.items())), ""]
     return "\n".join(lines)

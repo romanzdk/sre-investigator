@@ -8,9 +8,10 @@ import hmac
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
-POLICY_VERSION = "sanitize-v1"
+POLICY_VERSION = "sanitize-v2"
+MAX_INPUT_CHARS = 200_000
 REDACTED = "[REDACTED]"
 
 SECRET_PARAM_NAMES = frozenset(
@@ -53,13 +54,15 @@ _VALUE_RULES = [
     re.compile(r"(?im)^(\s*(?:proxy-)?authorization\s*:\s*)([^\n]+)$"),
     re.compile(r"(?im)^(\s*(?:set-)?cookie\s*:\s*)([^\n]+)$"),
     re.compile(r"(?i)\b((?:bearer|basic)\s+)([A-Za-z0-9._~+/=-]{8,})"),
-    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)(@)"),
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]{0,20}://)([^/\s:@]{1,256}:[^/\s@]{1,256})(@)"),
     re.compile(rf"(?i)([?&](?:{_SECRET_PARAM})=)([^&\s#\"']+)"),
     re.compile(
-        rf"(?i)(\b[A-Za-z0-9_.-]*(?:{_KEYWORD})[A-Za-z0-9_.-]*\"?\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;&}}\])]+)"
+        rf"(?i)(\b[A-Za-z0-9_.-]{{0,40}}(?:{_KEYWORD})[A-Za-z0-9_.-]{{0,40}}\"?\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;&}}\])]+)"
     ),
 ]
-_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_EMAIL = re.compile(
+    r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b"
+)
 _PSEUDONYM_DOMAIN = "@pseudonym.invalid"
 _CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 
@@ -73,6 +76,8 @@ class Cleaned:
     text: str | None
     redactions: int
     withheld_reason: str | None = None
+    withheld_lines: int = 0
+    cut: bool = False
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -113,11 +118,23 @@ class Sanitizer:
         self._forbidden = {n: re.compile(p) for n, p in (forbidden_patterns or {}).items()}
 
     def clean(self, text: str) -> Cleaned:
+        """Redact secrets and pseudonymize ids. Lines with forbidden data are withheld, not the whole text.
+
+        Only the last MAX_INPUT_CHARS characters are kept, which also bounds the regex work.
+        """
         try:
-            reason = self._forbidden_reason(text)
-            if reason:
-                return Cleaned(None, 0, reason)
-            return self._redact(text)
+            cut = len(text) > MAX_INPUT_CHARS
+            if cut:
+                text = text[-MAX_INPUT_CHARS:]
+            lines = text.split("\n")
+            withheld = 0
+            for i, line in enumerate(lines):
+                reason = self._forbidden_reason(line)
+                if reason:
+                    lines[i] = f"[line withheld: {reason}]"
+                    withheld += 1
+            cleaned = self._redact("\n".join(lines))
+            return Cleaned(cleaned.text, cleaned.redactions, None, withheld, cut)
         except Exception:
             return Cleaned(None, 0, "sanitizer_error")
 
@@ -173,8 +190,7 @@ def safe_reference_url(url: str) -> str | None:
         if not host:
             return None
         netloc = f"{host}:{parts.port}" if parts.port else host
-        query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in SECRET_PARAM_NAMES])
-        return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
     except ValueError:
         return None
 

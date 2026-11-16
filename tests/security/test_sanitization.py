@@ -67,10 +67,10 @@ def test_configured_identifiers_are_pseudonymized():
     assert text.count("customer_id-") == 2
 
 
-def test_payment_card_number_withholds_content():
-    cleaned = Sanitizer(KEY).clean("charge 4111 1111 1111 1111 declined")
-    assert cleaned.text is None
-    assert cleaned.withheld_reason == "forbidden:payment_card"
+def test_payment_card_line_is_withheld_rest_kept():
+    cleaned = Sanitizer(KEY).clean("start\ncharge 4111 1111 1111 1111 declined\nERROR boom")
+    assert cleaned.text == "start\n[line withheld: forbidden:payment_card]\nERROR boom"
+    assert cleaned.withheld_lines == 1
 
 
 def test_luhn_invalid_digits_are_kept():
@@ -81,8 +81,7 @@ def test_luhn_invalid_digits_are_kept():
 def test_configured_forbidden_pattern_withholds_content():
     s = Sanitizer(KEY, forbidden_patterns={"national_id": r"\b\d{6}/\d{4}\b"})
     cleaned = s.clean("person 900101/1234")
-    assert cleaned.text is None
-    assert cleaned.withheld_reason == "forbidden:national_id"
+    assert cleaned.text == "[line withheld: forbidden:national_id]"
 
 
 def test_sanitizer_failure_fails_closed(monkeypatch):
@@ -103,7 +102,7 @@ def test_documented_limit_bare_high_entropy_string_is_not_detected():
 
 def test_safe_reference_url_strips_credentials_and_secret_params():
     url = "https://deploy:pw@git.example.invalid/api/v4/jobs/1/trace?private_token=abc&page=2#frag"
-    assert safe_reference_url(url) == "https://git.example.invalid/api/v4/jobs/1/trace?page=2"
+    assert safe_reference_url(url) == "https://git.example.invalid/api/v4/jobs/1/trace"
 
 
 ALLOWED = {"https://git.example.invalid"}
@@ -153,3 +152,19 @@ def test_cookies_sessions_and_github_tokens_are_redacted(line):
 def test_json_structure_survives_redaction():
     text = Sanitizer(KEY).clean('{"password":"CANARYa","client_secret":CANARYb}').text
     assert text == '{"password":"[REDACTED]","client_secret":[REDACTED]}'
+
+
+@pytest.mark.parametrize("chunk", ["a-", "a.", "a@", "ab", "x:y@"])
+def test_long_runs_are_sanitized_quickly(chunk):
+    import time
+
+    started = time.monotonic()
+    Sanitizer(KEY).clean(chunk * 20000 + " glpat-CANARYaaaaBBBBccccDDDD1234")
+    assert time.monotonic() - started < 1.0
+
+
+def test_oversized_input_keeps_the_tail():
+    cleaned = Sanitizer(KEY).clean("x" * 500_000 + "\nERROR glpat-CANARYaaaaBBBBccccDDDD1234")
+    assert cleaned.cut
+    assert cleaned.text is not None and len(cleaned.text) <= 200_000
+    assert cleaned.text.endswith("ERROR [REDACTED]")

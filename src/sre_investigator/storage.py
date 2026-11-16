@@ -74,14 +74,30 @@ class Store:
         os.chmod(path, 0o600)
         self._db = sqlite3.connect(path)
         self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._migrate()
+        try:
+            self._db.execute("PRAGMA foreign_keys = ON")
+            self._db.execute("PRAGMA secure_delete = ON")
+            self._migrate()
+        except BaseException:
+            self._db.close()
+            raise
 
     def _migrate(self) -> None:
-        current = self.schema_version()
-        for version, sql in enumerate(MIGRATIONS[current:], start=current + 1):
-            with self._db:
-                self._db.executescript(f"BEGIN; {sql}; PRAGMA user_version = {version}; COMMIT;")
+        if self.schema_version() == SCHEMA_VERSION:
+            return
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            current = self.schema_version()
+            if current > SCHEMA_VERSION:
+                raise RuntimeError(f"database schema v{current} is newer than this app (v{SCHEMA_VERSION})")
+            for version, sql in enumerate(MIGRATIONS[current:], start=current + 1):
+                for statement in filter(str.strip, sql.split(";")):
+                    self._db.execute(statement)
+                self._db.execute(f"PRAGMA user_version = {version}")
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
 
     def schema_version(self) -> int:
         version: int = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -111,7 +127,9 @@ class Store:
     def add_evidence(self, ev: Evidence) -> None:
         with self._db:
             self._db.execute(
-                "INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO evidence (evidence_id, run_id, tool, source_ref, ref_url, source_time,"
+                " observed_at, status, content, detail, truncated, redactions, policy_version)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     ev.evidence_id,
                     ev.investigation_id,
@@ -148,7 +166,7 @@ class Store:
     ) -> None:
         with self._db:
             self._db.execute(
-                "INSERT OR REPLACE INTO reports (run_id, json, markdown) VALUES (?, ?, ?)",
+                "INSERT INTO reports (run_id, json, markdown) VALUES (?, ?, ?)",
                 (run_id, report_json, report_md),
             )
             self._db.execute(
@@ -187,5 +205,11 @@ class Store:
         cutoff = _iso((now or datetime.now(UTC)) - older_than)
         with self._db:
             cur = self._db.execute("DELETE FROM runs WHERE started_at < ?", (cutoff,))
-        self._db.execute("VACUUM")
         return cur.rowcount
+
+    def vacuum(self) -> bool:
+        try:
+            self._db.execute("VACUUM")
+        except sqlite3.OperationalError:
+            return False
+        return True

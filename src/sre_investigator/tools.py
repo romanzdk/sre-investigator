@@ -84,13 +84,37 @@ class Fetched:
     complete: bool = True
     redactions: int = 0
     withheld: str | None = None
+    withheld_lines: int = 0
 
 
 def _time(value: Any) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value)) if value else None
+        t = datetime.fromisoformat(str(value)) if value else None
     except ValueError:
         return None
+    return t if t is not None and t.tzinfo is not None else None
+
+
+LOG_TIMESTAMP = re.compile(
+    r"^\s*\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)"
+)
+
+
+def cut_log_after(log: str, until: datetime) -> tuple[str, int]:
+    """Drop log lines whose leading timestamp is after `until`. Timestamps without a zone count as UTC."""
+    kept, dropped = [], 0
+    for line in log.split("\n"):
+        m = LOG_TIMESTAMP.match(line)
+        if m:
+            try:
+                t = datetime.fromisoformat(m.group(1).replace(" ", "T"))
+            except ValueError:
+                t = None
+            if t is not None and (t if t.tzinfo else t.replace(tzinfo=UTC)) > until:
+                dropped += 1
+                continue
+        kept.append(line)
+    return "\n".join(kept), dropped
 
 
 def log_excerpt(log: str) -> tuple[str, bool]:
@@ -135,9 +159,10 @@ class Dispatcher:
         self.failed_checks: list[FailedCheck] = []
 
     def _deny(self, tool: str, reason: str) -> ToolDenied:
-        self.failed_checks.append(FailedCheck(tool=tool, reason=f"denied: {reason}"))
+        name = tool if tool in TOOL_ARGS else "unknown"
+        self.failed_checks.append(FailedCheck(tool=name, reason=f"denied: {reason}"))
         if self._on_call:
-            self._on_call(tool, "denied", 0.0)
+            self._on_call(name, "denied", 0.0)
         return ToolDenied(reason)
 
     def _validate(self, tool: str, args: dict[str, Any]) -> Args:
@@ -146,7 +171,15 @@ class Dispatcher:
         try:
             parsed = TOOL_ARGS[tool].model_validate(args)
         except ValidationError as exc:
-            fields = ", ".join(".".join(map(str, e["loc"])) or "args" for e in exc.errors())
+            known = TOOL_ARGS[tool].model_fields
+            fields = ", ".join(
+                sorted(
+                    {
+                        str(e["loc"][0]) if e["loc"] and e["loc"][0] in known else "unexpected field"
+                        for e in exc.errors()
+                    }
+                )
+            )
             raise self._deny(tool, f"invalid arguments ({fields})") from None
         values = parsed.model_dump()
         if "project_id" in values and values["project_id"] != self.scope.project_id:
@@ -180,8 +213,6 @@ class Dispatcher:
             status, detail = EvidenceStatus.UNAVAILABLE, str(exc)
         except TimeoutError as exc:
             status, detail = EvidenceStatus.TIMEOUT, str(exc)
-        except Exception as exc:
-            status, detail = EvidenceStatus.UNAVAILABLE, f"source error ({type(exc).__name__})"
         if self._on_call:
             self._on_call(tool, status.value, self._budget.elapsed_s() - started)
         return self._record(tool, parsed, status, detail, fetched)
@@ -195,11 +226,14 @@ class Dispatcher:
         if fetched is not None:
             cleaned = self._sanitizer.clean(fetched.text)
             redactions = fetched.redactions + cleaned.redactions
+            withheld_lines = fetched.withheld_lines + cleaned.withheld_lines
             if fetched.withheld or cleaned.text is None:
                 status, detail = EvidenceStatus.WITHHELD, fetched.withheld or cleaned.withheld_reason
             else:
                 content = cleaned.text
-                truncated = not fetched.complete
+                truncated = not fetched.complete or cleaned.cut
+                if withheld_lines:
+                    detail = f"{withheld_lines} line(s) withheld by data policy"
                 if len(content) > self._limits.max_evidence_chars:
                     content = content[: self._limits.max_evidence_chars - 15] + "\n[... cut ...]"
                     truncated = True
@@ -211,7 +245,10 @@ class Dispatcher:
             evidence_id=f"ev-{self.scope.investigation_id[:8]}-{len(self.evidence) + 1:02d}",
             investigation_id=self.scope.investigation_id,
             tool=tool,
-            source_ref=fetched.source_ref if fetched else f"{tool}:{parsed.model_dump_json()}",
+            source_ref=self._sanitizer.clean(
+                fetched.source_ref if fetched else f"{tool}:{parsed.model_dump_json()}"
+            ).text
+            or "withheld",
             ref_url=fetched.ref_url if fetched else None,
             source_time=fetched.source_time if fetched else None,
             observed_at=self._now(),
@@ -229,12 +266,17 @@ class Dispatcher:
         t = _time(value)
         return t is not None and t <= self.scope.time_until
 
+    def _after_incident(self, value: Any) -> bool:
+        t = _time(value)
+        return t is not None and t > self.scope.time_until
+
     def _fetch(self, args: Args) -> Fetched:
         src = self._source
         match args:
             case GetPipelineContext(project_id=p, pipeline_id=pl):
                 data = src.pipeline(p, pl)
-                failed = [j for j in data.get("jobs", []) if j.get("status") == "failed"]
+                all_failed = [j for j in data.get("jobs", []) if j.get("status") == "failed"]
+                failed = [j for j in all_failed if not self._after_incident(j.get("finished_at"))]
                 shown = failed[: self._limits.max_failed_jobs]
                 body = {
                     k: data.get(k) for k in ("id", "status", "ref", "sha", "before_sha", "created_at")
@@ -244,6 +286,7 @@ class Dispatcher:
                         for j in shown
                     ],
                     "failed_jobs_total": len(failed),
+                    "failed_jobs_after_incident_time": len(all_failed) - len(failed),
                 }
                 return Fetched(
                     json.dumps(body, indent=1),
@@ -256,20 +299,33 @@ class Dispatcher:
                 job = src.job(p, j)
                 if job.get("pipeline_id") != self.scope.pipeline_id or job.get("project_id") != p:
                     raise ToolDenied("job does not belong to the investigated pipeline")
-                cleaned = self._sanitizer.clean(src.job_log(p, j))
                 ref = f"project/{p}/jobs/{j}"
+                if self._after_incident(job.get("finished_at")):
+                    return Fetched("job finished after the incident time; log excluded", ref)
+                raw, late = cut_log_after(src.job_log(p, j), self.scope.time_until)
+                cleaned = self._sanitizer.clean(raw)
                 if cleaned.text is None:
                     return Fetched("", ref, withheld=cleaned.withheld_reason)
                 text, cut = log_excerpt(cleaned.text)
+                if late:
+                    text += f"\n[{late} log line(s) after incident time removed]"
                 return Fetched(
-                    text, ref, None, _time(job.get("finished_at")), not cut, redactions=cleaned.redactions
+                    text,
+                    ref,
+                    None,
+                    _time(job.get("finished_at")),
+                    not (cut or cleaned.cut),
+                    redactions=cleaned.redactions,
+                    withheld_lines=cleaned.withheld_lines,
                 )
             case GetChanges(project_id=p, before=b, after=a):
                 changes = src.changes(p, b, a)
                 kept = [c for c in changes if self._in_time(c.get("committed_at"))]
                 lines = [f"{c.get('sha')} {c.get('committed_at')} {c.get('title')}" for c in kept]
                 if len(kept) < len(changes):
-                    lines.append(f"[{len(changes) - len(kept)} change(s) after incident time excluded]")
+                    lines.append(
+                        f"[{len(changes) - len(kept)} change(s) undated or after incident time excluded]"
+                    )
                 return Fetched("\n".join(lines) or "no changes in range", f"project/{p}/compare/{b}...{a}")
             case SearchPastIncidents(service=s, query=q):
                 words = {w for w in q.lower().split() if len(w) > 2}
@@ -293,9 +349,9 @@ class Dispatcher:
                 hit = self._runbooks.find(s, sym)
                 if hit is None:
                     return Fetched("no matching runbook", f"runbooks/{s}")
-                if not hit.updated or not self._in_time(f"{hit.updated}T00:00:00+00:00"):
+                if not hit.updated or hit.updated >= self.scope.time_until.astimezone(UTC).date().isoformat():
                     return Fetched(
-                        f"runbook {hit.name} has no update date or was updated after the incident time; "
+                        f"runbook {hit.name} has no update date or was updated on/after the incident day; "
                         "excluded",
                         f"runbooks/{hit.name}",
                     )

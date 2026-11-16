@@ -5,10 +5,13 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .superpowers/
+.coverage
+dist/
+build/
+*.egg-info/
 # runtime data and reports never go into git
-var/
-reports/
+/var/
+/reports/
 *.sqlite3
 *.sqlite3-*
-*.jsonl
 .env

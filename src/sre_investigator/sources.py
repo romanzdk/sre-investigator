@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from sre_investigator.config import InputError
+
 
 class SourceUnavailable(Exception):
     pass
@@ -43,7 +45,7 @@ class FixtureSource:
     def __init__(self, case_dir: Path) -> None:
         self._data: dict[str, Any] = json.loads((case_dir / "case.json").read_text())
         if self._data.get("synthetic") is not True:
-            raise ValueError("fixture case must be marked SYNTHETIC (synthetic: true)")
+            raise InputError("fixture case must be marked SYNTHETIC (synthetic: true)")
 
     def pipeline(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
         p: dict[str, Any] = _section(self._data, "pipeline")

@@ -312,3 +312,103 @@ def test_report_lists_mode_and_limits(tmp_path, case_dir):
     r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", ())]})
     assert r.report.mode == {"source": "fixtures", "model": "scripted-fake"}
     assert any("not AI diagnostic quality" in x for x in r.report.limitations)
+
+
+def test_runbook_alone_cannot_support_a_cause(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"decisions": [RUNBOOK], "synthesis": [synthesis(supporting=("#3",))]})
+    assert r.report.conclusion == Conclusion.INCONCLUSIVE
+
+
+def test_rival_supported_causes_are_downgraded(tmp_path, case_dir):
+    s = synthesis()
+    s["hypotheses"].append({"statement": "Runner was broken.", "supporting": ["#1"], "contradicting": []})
+    r = Run(tmp_path, case_dir, {"synthesis": [s]})
+    assert r.report.conclusion == Conclusion.SUSPECTED_CAUSE
+
+
+def test_context_limit_drops_leads_before_initial_evidence(tmp_path, case_dir):
+    limits = BudgetLimits(max_context_chars=700)
+    script = {"decisions": [RUNBOOK, CHANGES], "synthesis": [synthesis("inconclusive", ())]}
+    r = Run(tmp_path, case_dir, script, limits=limits)
+    items = {e["tool"]: e["content"] for e in r.model.requests[-1].evidence}
+    assert "omitted" not in items["get_job_log_excerpt"]
+    assert "omitted" in items["get_runbook"]
+
+
+def test_long_denied_loop_ends_in_budget_not_crash(tmp_path, case_dir):
+    other = {"kind": "check", "tool": "get_pipeline_context", "args": {"project_id": 102, "pipeline_id": 1}}
+    limits = BudgetLimits(max_model_calls=80)
+    script = {"decisions": [other] * 100, "synthesis": [synthesis("inconclusive", ())]}
+    r = Run(tmp_path, case_dir, script, limits=limits)
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+
+
+def test_synthesis_time_is_reserved(tmp_path, case_dir):
+    now = [0.0]
+
+    class Slowpoke(ScriptedModel):
+        def decide(self, view, max_output_tokens):
+            now[0] += 100
+            return super().decide(view, max_output_tokens)
+
+    model = Slowpoke({"decisions": [CHANGES, CHANGES], "synthesis": [synthesis("inconclusive", ())]})
+    r = Run(tmp_path, case_dir, {}, model=model, clock=lambda: now[0])
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+    assert [v.phase for v in model.requests] == ["decide", "synthesize"]
+
+
+def test_retry_view_carries_validation_feedback(tmp_path, case_dir):
+    script = {"decisions": [{"kind": "maybe"}], "synthesis": [synthesis("inconclusive", ())]}
+    r = Run(tmp_path, case_dir, script)
+    assert r.model.requests[0].feedback == []
+    assert any("kind" in f for f in r.model.requests[1].feedback)
+
+
+def test_usage_is_not_double_counted(tmp_path, case_dir):
+    class Metered(ScriptedModel):
+        def decide(self, view, max_output_tokens):
+            out = super().decide(view, max_output_tokens)
+            self.last_usage = {"input_tokens": 10, "output_tokens": 5}
+            return out
+
+        def synthesize(self, view, max_output_tokens):
+            raise RuntimeError("provider down")
+
+    r = Run(tmp_path, case_dir, {}, model=Metered({}))
+    assert r.report.metrics.input_tokens == 10
+
+
+def test_failure_keeps_progress(tmp_path, case_dir, monkeypatch):
+    original = workflow.Ctx.view
+
+    def boom(self, phase, feedback=()):
+        if phase == "synthesize":
+            raise RuntimeError("bug")
+        return original(self, phase, feedback)
+
+    monkeypatch.setattr(workflow.Ctx, "view", boom)
+    r = Run(tmp_path, case_dir, {"decisions": [{"kind": "maybe"}]})
+    assert r.report.run_status == RunStatus.FAILED
+    assert any("invalid model output" in n for n in r.report.validation_notes)
+    assert "RuntimeError at test_workflow.py" in r.report.summary
+
+
+def test_reused_investigation_id_leaves_old_run_alone(tmp_path, case_dir):
+    settings = load_settings(ROOT / "config.example.toml").model_copy(
+        update={"runbook_root": ROOT / "runbooks"}
+    )
+    store = Store(tmp_path / "db.sqlite3")
+    inp = InvestigationInput(
+        investigation_id="a" * 32, project_id=101, pipeline_id=5001, incident_time=INCIDENT
+    )
+    for script in ({"synthesis": [synthesis()]}, {"synthesis": [synthesis("inconclusive", ())]}):
+        last = workflow.run_investigation(
+            inp,
+            settings,
+            source=FixtureSource(case_dir),
+            model=ScriptedModel(script),
+            store=store,
+            trace=MemoryTraceSink(),
+        )
+    assert last.run_status == RunStatus.FAILED
+    assert store.get_run("a" * 32)["conclusion"] == "supported_cause"

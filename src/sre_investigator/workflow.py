@@ -3,10 +3,11 @@
 import json
 import secrets
 import time
+import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import version
-from typing import Any
+from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 from langsmith.run_helpers import tracing_context
@@ -48,6 +49,8 @@ TASK = (
 )
 OMITTED = "[content omitted for context size; cite by id]"
 MAX_REPAIRS = 1
+PRIMARY_TOOLS = frozenset({"get_pipeline_context", "get_job_log_excerpt", "get_changes"})
+Phase = Literal["decide", "synthesize"]
 NEXT_STEP = {
     RunStatus.BLOCKED: "Fix the blocker ({reason}) and run again.",
     RunStatus.BUDGET_EXCEEDED: "Review the referenced evidence manually, or rerun with a larger budget "
@@ -73,6 +76,7 @@ class State(BaseModel):
     run_status: RunStatus = RunStatus.RUNNING
     termination: str = ""
     notes: list[str] = []
+    feedback: list[str] = []
 
 
 class Ctx:
@@ -101,6 +105,7 @@ class Ctx:
         self.dispatcher: Dispatcher | None = None
         self.model_failures: list[FailedCheck] = []
         self.tokens: dict[str, int] = {}
+        self.initial_ids: set[str] = set()
         self.versions = {
             "app": version("sre-investigator"),
             "prompt": prompt_version(),
@@ -113,6 +118,7 @@ class Ctx:
         return self.scope.investigation_id if self.scope else ""
 
     def start(self, scope: InvestigationScope) -> None:
+        self.store.start_run(scope, self.versions, self.now())
         self.scope = scope
         self.dispatcher = Dispatcher(
             scope=scope,
@@ -124,7 +130,6 @@ class Ctx:
             now=self.now,
             on_call=self._on_tool_call,
         )
-        self.store.start_run(scope, self.versions, self.now())
         self.trace.emit(
             "run_started",
             run_id=scope.investigation_id,
@@ -155,7 +160,7 @@ class Ctx:
     def failed_checks(self) -> list[FailedCheck]:
         return (self.dispatcher.failed_checks if self.dispatcher else []) + self.model_failures
 
-    def view(self, phase: str) -> ModelView:
+    def view(self, phase: Phase, feedback: list[str] | tuple[str, ...] = ()) -> ModelView:
         assert self.scope is not None
         items: list[dict[str, Any]] = [
             {
@@ -170,14 +175,19 @@ class Ctx:
             for e in self.evidence.values()
         ]
         total = sum(len(i["content"] or "") for i in items)
-        for item in items:
+        leads = sorted(
+            (i for i in items if i["evidence_id"] not in self.initial_ids),
+            key=lambda i: len(i["content"] or ""),
+            reverse=True,
+        )
+        for item in [*leads, *(i for i in items if i["evidence_id"] in self.initial_ids)]:
             if total <= self.limits.max_context_chars:
                 break
             total -= len(item["content"] or "") - len(OMITTED)
             item["content"] = OMITTED
         return ModelView(
             investigation_id=self.scope.investigation_id,
-            phase="decide" if phase == "decide" else "synthesize",
+            phase=phase,
             task=TASK,
             scope={
                 "project_id": self.scope.project_id,
@@ -190,18 +200,25 @@ class Ctx:
             failed_checks=self.failed_checks,
             budget=self.budget.snapshot(),
             prompt_version=self.versions["prompt"],
+            feedback=list(feedback),
         )
 
-    def ask_model(self, phase: str) -> dict[str, Any]:
-        view = self.view(phase)
+    def ask_model(self, phase: Phase, feedback: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+        view = self.view(phase, feedback)
         call = self.model.decide if phase == "decide" else self.model.synthesize
         started = time.monotonic()
         status = "ok"
+        usage: dict[str, int] = {}
+        self.model.last_usage = None
         try:
-            return run_with_timeout(
+            result = run_with_timeout(
                 lambda: call(view, self.limits.max_output_tokens),
                 self.budget.timeout_for(self.limits.model_timeout_s),
             )
+            usage = self.model.last_usage or {}
+            for k, v in usage.items():
+                self.tokens[k] = self.tokens.get(k, 0) + v
+            return result
         except TimeoutError:
             status = "timeout"
             raise
@@ -209,9 +226,6 @@ class Ctx:
             status = "error"
             raise ModelCallError(type(exc).__name__) from exc
         finally:
-            usage = self.model.last_usage or {}
-            for k, v in usage.items():
-                self.tokens[k] = self.tokens.get(k, 0) + v
             self.trace.emit(
                 "model_call",
                 run_id=self.run_id,
@@ -251,24 +265,30 @@ def build_graph(ctx: Ctx) -> Any:
                 "get_pipeline_context",
                 {"project_id": ctx.scope.project_id, "pipeline_id": ctx.scope.pipeline_id},
             )
+            ctx.initial_ids.add(ev.evidence_id)
             if ev.status is EvidenceStatus.UNSUPPORTED:
                 return {
                     "run_status": RunStatus.BLOCKED,
                     "termination": "source unsupported",
                     "next": "finalize",
                 }
+            job_ids = []
             if ev.status is EvidenceStatus.OK and ev.content:
-                for job in json.loads(ev.content).get("failed_jobs", []):
-                    ctx.call_tool(
-                        "get_job_log_excerpt", {"project_id": ctx.scope.project_id, "job_id": job["id"]}
+                try:
+                    job_ids = [int(j["id"]) for j in json.loads(ev.content).get("failed_jobs", [])]
+                except (ValueError, KeyError, TypeError) as exc:
+                    note = f"initial context incomplete: unreadable pipeline context ({type(exc).__name__})"
+                    return {"notes": [*state.notes, note], "next": "reason"}
+            for job_id in job_ids:
+                try:
+                    log = ctx.call_tool(
+                        "get_job_log_excerpt", {"project_id": ctx.scope.project_id, "job_id": job_id}
                     )
+                    ctx.initial_ids.add(log.evidence_id)
+                except ToolDenied:
+                    pass
         except BudgetExceeded as exc:
             return _budget_stop(exc)
-        except (ToolDenied, ValueError, KeyError, TypeError) as exc:
-            return {
-                "notes": [*state.notes, f"initial context incomplete ({type(exc).__name__})"],
-                "next": "reason",
-            }
         return {"next": "reason"}
 
     def reason(state: State) -> dict[str, Any]:
@@ -277,7 +297,7 @@ def build_graph(ctx: Ctx) -> Any:
             return _budget_stop(BudgetExceeded(kind))
         ctx.budget.reserve_model(for_synthesis=False)
         try:
-            raw = ctx.ask_model("decide")
+            raw = ctx.ask_model("decide", state.feedback)
         except TimeoutError:
             ctx.model_failures.append(FailedCheck(tool="model", reason="decide: timeout"))
             return {"termination": "model timeout", "next": "synthesize"}
@@ -286,16 +306,18 @@ def build_graph(ctx: Ctx) -> Any:
             return {"termination": "model error", "next": "synthesize"}
         try:
             decision = Decision.model_validate(raw)
-        except ValidationError:
+        except ValidationError as exc:
             notes = [*state.notes, "invalid model output in decide phase"]
             if state.repairs < MAX_REPAIRS:
                 return {
                     "repairs": state.repairs + 1,
                     "notes": [*notes[:-1], notes[-1] + ", retried"],
+                    "feedback": _feedback(exc, ctx.sanitizer),
                     "next": "reason",
                 }
             return {"notes": notes, "termination": "invalid model output", "next": "synthesize"}
         update: dict[str, Any] = {
+            "feedback": [],
             "observations": decision.observations,
             "hypotheses": decision.hypotheses,
             "missing": decision.missing,
@@ -317,6 +339,7 @@ def build_graph(ctx: Ctx) -> Any:
     def synthesize(state: State) -> dict[str, Any]:
         notes = list(state.notes)
         failure = "invalid output"
+        feedback: list[str] = []
         for attempt in range(MAX_REPAIRS + 1):
             try:
                 ctx.budget.reserve_model(for_synthesis=True)
@@ -326,12 +349,17 @@ def build_graph(ctx: Ctx) -> Any:
                     return {"notes": notes, "run_status": RunStatus.BUDGET_EXCEEDED, "next": "finalize"}
                 break
             try:
-                return {"draft": ReportDraft.model_validate(ctx.ask_model("synthesize")), "next": "finalize"}
-            except ValidationError:
+                raw = ctx.ask_model("synthesize", feedback)
+                return {"draft": ReportDraft.model_validate(raw), "next": "finalize"}
+            except ValidationError as exc:
                 notes.append(f"invalid model output in synthesis (attempt {attempt + 1})")
+                feedback = _feedback(exc, ctx.sanitizer)
             except TimeoutError:
-                failure = "timeout"
                 ctx.model_failures.append(FailedCheck(tool="model", reason="synthesize: timeout"))
+                if ctx.budget.deadline_passed():
+                    notes.append("no synthesis: wall clock ran out")
+                    return {"notes": notes, "run_status": RunStatus.BUDGET_EXCEEDED, "next": "finalize"}
+                failure = "timeout"
                 break
             except ModelCallError as exc:
                 failure = str(exc)
@@ -367,7 +395,15 @@ def build_graph(ctx: Ctx) -> Any:
     return graph.compile()
 
 
-def _source_mode(source: Source) -> Any:
+def _feedback(exc: ValidationError, sanitizer: Sanitizer) -> list[str]:
+    out = []
+    for e in exc.errors(include_input=False)[:10]:
+        where = ".".join(str(x) for x in e["loc"])[:80] or "output"
+        out.append(sanitizer.clean(f"{where}: {e['msg']}"[:200]).text or "invalid field")
+    return out
+
+
+def _source_mode(source: Source) -> Literal["fixtures", "live"]:
     return "live" if source.kind == "live" else "fixtures"
 
 
@@ -421,13 +457,20 @@ def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[st
         for h in draft.hypotheses
     ]
     conclusion = draft.conclusion
-    supported = [h for h in hypotheses if h.supporting]
-    if conclusion is Conclusion.SUPPORTED_CAUSE and not any(not h.contradicting for h in supported):
+    supported = [h for h in hypotheses if any(evidence[i].tool in PRIMARY_TOOLS for i in h.supporting)]
+    unopposed = [h for h in supported if not h.contradicting]
+    if conclusion is Conclusion.SUPPORTED_CAUSE and len(unopposed) != 1:
         conclusion = Conclusion.SUSPECTED_CAUSE if supported else Conclusion.INCONCLUSIVE
-        notes.append(f"conclusion downgraded from supported_cause to {conclusion.value}")
+        notes.append(
+            f"conclusion downgraded from supported_cause to {conclusion.value}: needs exactly one "
+            "hypothesis backed by pipeline, log or change evidence and not contradicted"
+        )
     if conclusion is Conclusion.SUSPECTED_CAUSE and not supported:
         conclusion = Conclusion.INCONCLUSIVE
-        notes.append("conclusion downgraded from suspected_cause to inconclusive")
+        notes.append(
+            "conclusion downgraded from suspected_cause to inconclusive: no hypothesis is backed by "
+            "pipeline, log or change evidence"
+        )
     return draft.model_copy(
         update={"observations": observations, "hypotheses": hypotheses, "conclusion": conclusion}
     )
@@ -546,18 +589,22 @@ def run_investigation(
     graph = build_graph(ctx)
     started = time.monotonic()
     state = State(input=inp)
+    steps = 2 * settings.budget.max_model_calls + 2 * settings.budget.max_tool_calls + 10
     try:
         with tracing_context(enabled=False):
-            state = State.model_validate(graph.invoke(state, config={"recursion_limit": 100}))
+            for values in graph.stream(state, config={"recursion_limit": steps}, stream_mode="values"):
+                state = State.model_validate(values)
     except KeyboardInterrupt:
         state = state.model_copy(
             update={"run_status": RunStatus.CANCELLED, "termination": "cancelled", "draft": None}
         )
     except Exception as exc:
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        where = f"{frame.filename.rsplit('/', 1)[-1]}:{frame.lineno}"
         state = state.model_copy(
             update={
                 "run_status": RunStatus.FAILED,
-                "termination": f"error: {type(exc).__name__}",
+                "termination": f"error: {type(exc).__name__} at {where}",
                 "draft": None,
             }
         )

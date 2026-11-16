@@ -34,6 +34,7 @@ def test_all_cases_pass_with_scripted_model():
     assert result.n_cases == 15
     assert result.security_violations == 0
     assert "not a measurement of model diagnostic quality" in result.render()
+    assert "agent (scripted)" in result.render()
 
 
 def test_split_filters_cases():

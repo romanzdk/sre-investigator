@@ -116,3 +116,26 @@ def test_trace_purge_drops_old_lines(tmp_path):
     JsonlTraceSink(path, now=lambda: NOW).emit("run_started", run_id="new")
     assert purge_trace(path, NOW - timedelta(days=14)) == 1
     assert [json.loads(x)["run_id"] for x in path.read_text().splitlines()] == ["new"]
+
+
+def test_newer_schema_is_refused(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "db.sqlite3"
+    Store(path).close()
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA user_version = 99")
+    db.close()
+    with pytest.raises(RuntimeError, match="newer"):
+        Store(path)
+
+
+def test_secure_delete_is_on(store):
+    assert store._db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+
+def test_report_is_written_once(store):
+    store.start_run(scope("r1"), {}, NOW)
+    store.finish_run("r1", RunStatus.COMPLETED, Conclusion.INCONCLUSIVE, "x", "{}", "#", NOW)
+    with pytest.raises(Exception, match="UNIQUE"):
+        store.finish_run("r1", RunStatus.FAILED, Conclusion.NOT_EVALUATED, "x", "{}", "#", NOW)

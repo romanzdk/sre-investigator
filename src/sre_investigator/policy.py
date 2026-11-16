@@ -51,8 +51,14 @@ class Budget:
             raise BudgetExceeded("model_calls")
         self.model_calls += 1
 
+    def synthesis_reserve_s(self) -> float:
+        return min(self.limits.model_timeout_s, self.limits.wall_clock_s / 2)
+
     def can_plan(self) -> bool:
-        return not self.deadline_passed() and self.model_calls < self.limits.max_model_calls - 1
+        return (
+            self.remaining_s() > self.synthesis_reserve_s()
+            and self.model_calls < self.limits.max_model_calls - 1
+        )
 
     def timeout_for(self, per_call_s: float) -> float:
         return min(per_call_s, self.remaining_s())
