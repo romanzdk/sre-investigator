@@ -57,3 +57,7 @@ def test_prompt_is_versioned_and_says_data_is_untrusted():
 def test_sleep_key_is_removed_after_waiting():
     m = ScriptedModel({"decisions": [{"sleep": 0.01, "kind": "finish"}]})
     assert m.decide(view(), 100).output == {"kind": "finish"}
+
+
+def test_prompt_describes_the_action_shape_the_schema_requires():
+    assert '"action"' in load_prompt()

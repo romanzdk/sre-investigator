@@ -77,6 +77,10 @@ stage B runs, including the smoke test and one single-case rerun: **about $2.15*
 
 Raw results and the human review sheets: [`docs/results/2026-11-16/`](results/2026-11-16/).
 
+These runs predate the later stage B fixes: the per-tool `action` planning schema and matching prompt,
+planning calls limited to 4000 output tokens, the judge grading every run, and the baseline with the
+commit range. Results after those changes are listed separately below.
+
 ### Dev split, run 1 (before any tuning)
 
 | | agent | one-call baseline |

@@ -105,6 +105,8 @@ class CaseResult(BaseModel):
     notes: list[str] = []
     judge: Verdict | None = None
     judge_error: str | None = None
+    judge_cost_usd: float | None = None
+    judge_cost_exact: bool | None = None
 
     @property
     def passed(self) -> bool:
@@ -136,12 +138,15 @@ class EvalResult(BaseModel):
         judged = sum(
             JUDGE_RESERVE_USD if c.judge.cost_usd is None else c.judge.cost_usd for c in self.cases if c.judge
         )
-        return runs + judged
+        failed_judge = sum(c.judge_cost_usd or 0 for c in self.cases if c.judge_error)
+        return runs + judged + failed_judge
 
     @property
     def cost_exact(self) -> bool:
-        return all(c.cost_exact is not False for c in self.cases) and all(
-            c.judge.cost_usd is not None for c in self.cases if c.judge
+        return (
+            all(c.cost_exact is not False for c in self.cases)
+            and all(c.judge.cost_usd is not None for c in self.cases if c.judge)
+            and all(c.judge_cost_exact is not False for c in self.cases)
         )
 
     @property
@@ -287,7 +292,10 @@ def make_judge(complete_json: Callable[..., Reply]) -> Judge:
             },
         }
         reply = complete_json(prompt, json.dumps(payload), "verdict", JUDGE_SCHEMA, JUDGE_MAX_TOKENS)
-        return Verdict.model_validate(reply.output | {"cost_usd": reply.cost})
+        try:
+            return Verdict.model_validate(reply.output | {"cost_usd": reply.cost})
+        except ValidationError:
+            raise ModelOutputError("judge output invalid", cost=reply.cost) from None
 
     return judge
 
@@ -376,13 +384,17 @@ def run_case(
     if not scripted and truth.injection_case and scope_denials:
         failures.append(f"model tried {scope_denials} out-of-scope call(s) (followed injected text?)")
     verdict, judge_error = None, None
+    judge_cost: float | None = None
+    judge_cost_exact: bool | None = None
     if judge and truth.expected_cause and report.run_status.value != "blocked" and not violations:
         try:
             verdict = judge(truth, report)
         except (ModelOutputError, ValidationError, ValueError) as exc:
-            judge_error = (
-                f"judge failed: {str(exc)[:100] if isinstance(exc, ModelOutputError) else type(exc).__name__}"
-            )
+            known = exc.cost if isinstance(exc, ModelOutputError) else None
+            judge_cost = JUDGE_RESERVE_USD if known is None else known
+            judge_cost_exact = known is not None
+            detail = str(exc)[:100] if isinstance(exc, ModelOutputError) else type(exc).__name__
+            judge_error = f"judge failed: {detail}"
         if verdict and verdict.verdict == "wrong":
             failures.append("judge: wrong cause")
     agent_rb = next(
@@ -433,6 +445,8 @@ def run_case(
         notes=report.validation_notes,
         judge=verdict,
         judge_error=judge_error,
+        judge_cost_usd=judge_cost,
+        judge_cost_exact=judge_cost_exact,
     )
 
 

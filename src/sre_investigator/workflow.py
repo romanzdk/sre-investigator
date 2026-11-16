@@ -216,9 +216,14 @@ class Ctx:
             synth_worst = self.model.worst_case_cost(view, self.limits.max_output_tokens, "synthesize")
             if self.budget.cost_left() < worst + synth_worst:
                 raise BudgetExceeded("cost")
-        self.budget.reserve_model(for_synthesis=phase == "synthesize")
         if worst > 0:
             self.budget.reserve_cost(worst)
+        try:
+            self.budget.reserve_model(for_synthesis=phase == "synthesize")
+        except BudgetExceeded:
+            if worst > 0:
+                self.budget.settle_cost(worst, 0.0)
+            raise
         call = self.model.decide if phase == "decide" else self.model.synthesize
         started = time.monotonic()
         status = "ok"
@@ -321,7 +326,8 @@ def build_graph(ctx: Ctx) -> Any:
                         )
                 symptom = _first_error_symptom(ctx.evidence.values())
                 if symptom:
-                    ctx.call_tool("get_runbook", {"service": ctx.scope.services[0], "symptom": symptom})
+                    with contextlib.suppress(ToolDenied):
+                        ctx.call_tool("get_runbook", {"service": ctx.scope.services[0], "symptom": symptom})
                 return {"termination": "baseline: single synthesis", "next": "synthesize"}
         except BudgetExceeded as exc:
             return _budget_stop(exc)

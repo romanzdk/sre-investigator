@@ -2,6 +2,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from sre_investigator.config import load_settings
 from sre_investigator.evaluation import run_eval
 
@@ -244,3 +246,17 @@ def test_heuristic_runbook_hits_count_each_case_once():
     result = run_eval(EVALS, "dev", settings(), workflows=("agent", "baseline"))
     assert result.baseline_runbook_hits.endswith("/5")
     assert "Runs with a model call (agent)" in result.render()
+
+
+@pytest.mark.parametrize(("cost", "expected", "exact"), [(0.03, 0.03, True), (None, 0.05, False)])
+def test_failed_judge_call_still_counts_its_cost(cost, expected, exact):
+    from sre_investigator.llm import ModelOutputError
+
+    def judge(truth, report):
+        raise ModelOutputError("finish_reason length", cost=cost)
+
+    result = run_eval(EVALS, "dev", settings(), judge=judge)
+    judged = [c for c in result.cases if c.judge_error]
+    assert judged and all(c.judge_cost_usd == pytest.approx(expected) for c in judged)
+    assert result.total_cost == pytest.approx(expected * len(judged))
+    assert result.cost_exact is exact

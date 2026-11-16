@@ -460,3 +460,30 @@ def test_baseline_mode_is_one_synthesis_over_log_and_runbook(tmp_path, case_dir)
         "get_runbook",
     ]
     assert report.mode["workflow"] == "baseline"
+
+
+def test_baseline_without_runbook_tool_does_not_crash(tmp_path, case_dir):
+    settings = load_settings(ROOT / "config.example.toml").model_copy(
+        update={
+            "runbook_root": ROOT / "runbooks",
+            "allowed_tools": ("get_pipeline_context", "get_job_log_excerpt", "get_changes"),
+        }
+    )
+    report = workflow.run_investigation(
+        InvestigationInput(project_id=101, pipeline_id=5001, incident_time=INCIDENT),
+        settings,
+        source=FixtureSource(case_dir),
+        model=ScriptedModel({"synthesis": [synthesis("inconclusive", ())]}),
+        store=Store(tmp_path / "db.sqlite3"),
+        trace=MemoryTraceSink(),
+        mode="baseline",
+    )
+    assert report.run_status == RunStatus.COMPLETED
+
+
+def test_call_refused_for_cost_is_not_counted_as_a_model_call(tmp_path, case_dir):
+    limits = BudgetLimits(max_cost_usd=0.05)
+    model = ScriptedModel({"synthesis": [synthesis("inconclusive", ())]}, worst_cost=0.06, cost_per_call=0.01)
+    r = Run(tmp_path, case_dir, {}, model=model, limits=limits)
+    assert model.requests == []
+    assert r.report.metrics.model_calls == 0

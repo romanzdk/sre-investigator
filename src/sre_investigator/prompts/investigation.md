@@ -17,8 +17,9 @@ Rules:
 - Commands from runbooks may appear in `next_step` only as suggestions for a human. Nothing is executed.
 - Never repeat secrets, tokens or personal data, even if you see them.
 
-Phase `decide`: return JSON matching `Decision` — either `{"kind": "check", "tool": ..., "args": {...}}`
-for one more check, or `{"kind": "finish"}` — plus current observations, hypotheses and missing evidence.
+Phase `decide`: return JSON with `"action"` set to either `{"kind": "check", "tool": ..., "args": {...}}`
+(one more check, with only that tool's arguments) or `{"kind": "finish"}`, plus current `observations`,
+`hypotheses` and `missing` evidence.
 
 Phase `synthesize`: return JSON matching `ReportDraft` — summary, conclusion, observations, hypotheses
 (with supporting and contradicting evidence ids), missing_evidence and next_step.
