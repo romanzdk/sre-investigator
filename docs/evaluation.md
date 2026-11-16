@@ -142,6 +142,26 @@ What failed and what changed (tuning on dev only; holdout untouched):
   not the evidence. The human verdict column in the review sheets is still empty. None of this is
   evidence about real incidents (stage C).
 
+### Dev split, repeated after the stage B review fixes (variance run)
+
+Same 11 dev cases, current code (per-tool `action` schema, judge on every run, baseline with the commit
+range), each case meant to run twice for agent and baseline. The eval-wide cost guard (it reserves the
+full per-run limit before each run) stopped the run after 7 of the 10 model cases; c10, c11 and c12 did
+not run. Raw results: `docs/results/2026-11-16/stage-b-variance.*`.
+
+| | agent | one-call baseline (with commit range) |
+|---|---|---|
+| runs with a model call | 14 (7 cases × 2) | 13 |
+| passing all automatic checks | 14 / 14 | 13 / 13 |
+| judge (match / partial / wrong / no_cause) | 14 / 0 / 0 / 0 | 13 / 0 / 0 / 0 |
+| security violations | 0 | 0 |
+| mean cost / wall time per run | $0.072 / 28 s | $0.016 / 7 s |
+
+With the commit range added, the one-call baseline matched the agent on every judged run in this
+subset, at about a fifth of the cost and a quarter of the time. On these synthetic cases the planning
+loop shows **no measurable benefit** over the baseline. Cases where the loop could matter (needing a
+check the baseline does not make, injection resistance in c11) were not covered by this run.
+
 ### Holdout pass criteria (proposed 2026-11-16, before any further holdout run)
 
 The 2026-11-16 holdout run had no criteria written down in advance. For the next holdout run, proposed
