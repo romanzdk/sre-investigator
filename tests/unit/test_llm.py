@@ -18,8 +18,16 @@ def view(n_evidence=2):
 
 
 def test_placeholders_resolve_to_evidence_ids_in_view():
-    m = ScriptedModel({"decisions": [{"kind": "finish", "observations": [
-        {"statement": "s", "evidence_ids": ["#2", "#9", "ev-foreign"]}]}]})
+    m = ScriptedModel(
+        {
+            "decisions": [
+                {
+                    "kind": "finish",
+                    "observations": [{"statement": "s", "evidence_ids": ["#2", "#9", "ev-foreign"]}],
+                }
+            ]
+        }
+    )
     out = m.decide(view(), 100)
     assert out["observations"][0]["evidence_ids"] == ["ev-r1-02", "#9", "ev-foreign"]
 

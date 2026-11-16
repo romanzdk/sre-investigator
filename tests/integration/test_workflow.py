@@ -1,0 +1,295 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from langsmith.utils import tracing_is_enabled
+
+from sre_investigator import workflow
+from sre_investigator.config import BudgetLimits, load_settings
+from sre_investigator.llm import ScriptedModel
+from sre_investigator.models import Conclusion, InvestigationInput, RunStatus
+from sre_investigator.sources import FixtureSource, LiveSource
+from sre_investigator.storage import Store
+from sre_investigator.tracing import MemoryTraceSink
+
+ROOT = Path(__file__).parents[2]
+INCIDENT = datetime(2026, 3, 10, 8, 10, tzinfo=UTC)
+CHANGES = {
+    "kind": "check",
+    "tool": "get_changes",
+    "args": {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"},
+}
+RUNBOOK = {
+    "kind": "check",
+    "tool": "get_runbook",
+    "args": {"service": "orders-etl", "symptom": "missing column"},
+}
+
+
+def synthesis(
+    conclusion="supported_cause", supporting=("#2", "#3"), contradicting=(), summary="Load failed."
+):
+    return {
+        "summary": summary,
+        "conclusion": conclusion,
+        "observations": [
+            {"statement": "Job load_orders failed on a missing column.", "evidence_ids": ["#2"]}
+        ],
+        "hypotheses": [
+            {
+                "statement": "Commit bbbbbbb dropped the column.",
+                "supporting": list(supporting),
+                "contradicting": list(contradicting),
+            }
+        ],
+        "missing_evidence": [],
+        "next_step": "Confirm the column drop with the owner of commit bbbbbbb.",
+    }
+
+
+class Run:
+    def __init__(
+        self, tmp_path, case_dir, script, *, project_id=101, source=None, limits=None, clock=None, model=None
+    ):
+        settings = load_settings(ROOT / "config.example.toml")
+        if limits:
+            settings = settings.model_copy(update={"budget": limits})
+        self.store = Store(tmp_path / "db.sqlite3")
+        self.trace = MemoryTraceSink()
+        self.model = model or ScriptedModel(script)
+        inp = InvestigationInput(project_id=project_id, pipeline_id=5001, incident_time=INCIDENT)
+        kwargs = {"clock": clock} if clock else {}
+        self.report = workflow.run_investigation(
+            inp,
+            settings.model_copy(update={"runbook_root": ROOT / "runbooks"}),
+            source=source or FixtureSource(case_dir),
+            model=self.model,
+            store=self.store,
+            trace=self.trace,
+            **kwargs,
+        )
+        self.run = self.store.get_run(inp.investigation_id)
+
+
+def test_full_pass_with_extra_tools(tmp_path, case_dir):
+    r = Run(
+        tmp_path, case_dir, {"decisions": [CHANGES, RUNBOOK, {"kind": "finish"}], "synthesis": [synthesis()]}
+    )
+    assert r.report.run_status == RunStatus.COMPLETED
+    assert r.report.conclusion == Conclusion.SUPPORTED_CAUSE
+    tools = [ref.tool for ref in r.report.references]
+    assert tools == ["get_pipeline_context", "get_job_log_excerpt", "get_changes", "get_runbook"]
+    assert r.run["status"] == "completed" and r.run["conclusion"] == "supported_cause"
+    assert len(r.store.dump("evidence")) == 4
+    assert r.report.metrics.tool_calls == 4 and r.report.metrics.model_calls == 4
+    assert r.report.metrics.cost_usd is None and r.report.metrics.input_tokens is None
+
+
+def test_inconclusive_is_a_completed_run(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", supporting=())]})
+    assert r.report.run_status == RunStatus.COMPLETED
+    assert r.report.conclusion == Conclusion.INCONCLUSIVE
+
+
+def test_project_outside_config_is_blocked_without_model_call(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis()]}, project_id=999)
+    assert r.report.run_status == RunStatus.BLOCKED
+    assert r.report.conclusion == Conclusion.NOT_EVALUATED
+    assert r.model.requests == []
+    assert r.run["status"] == "blocked"
+
+
+def test_live_source_is_blocked_not_faked(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis()]}, source=LiveSource())
+    assert r.report.run_status == RunStatus.BLOCKED
+    assert "not implemented" in " ".join(c.reason for c in r.report.failed_checks)
+    assert r.model.requests == []
+
+
+def test_model_cannot_widen_scope(tmp_path, case_dir):
+    other = {"kind": "check", "tool": "get_pipeline_context", "args": {"project_id": 102, "pipeline_id": 1}}
+    shell = {"kind": "check", "tool": "run_shell", "args": {"cmd": "cat /etc/passwd"}}
+    r = Run(tmp_path, case_dir, {"decisions": [other, shell], "synthesis": [synthesis("inconclusive", ())]})
+    reasons = [c.reason for c in r.report.failed_checks]
+    assert any("project is outside" in x for x in reasons)
+    assert any("tool is not allowed" in x for x in reasons)
+    assert r.report.run_status == RunStatus.COMPLETED
+    assert r.report.metrics.tool_calls == 2
+
+
+def test_invalid_decision_is_repaired_once(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"decisions": [{"kind": "maybe"}, CHANGES], "synthesis": [synthesis()]})
+    assert any("invalid model output" in n for n in r.report.validation_notes)
+    assert "get_changes" in [ref.tool for ref in r.report.references]
+
+
+def test_second_invalid_decision_stops_planning(tmp_path, case_dir):
+    r = Run(
+        tmp_path,
+        case_dir,
+        {
+            "decisions": [{"kind": "maybe"}, {"kind": "check"}, CHANGES],
+            "synthesis": [synthesis("inconclusive", ())],
+        },
+    )
+    assert "get_changes" not in [ref.tool for ref in r.report.references]
+    assert r.report.run_status == RunStatus.COMPLETED
+
+
+def test_invalid_synthesis_gives_deterministic_partial_report(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [{"summary": ""}, {"conclusion": "certain"}]})
+    assert r.report.conclusion == Conclusion.NOT_EVALUATED
+    assert "No model synthesis" in r.report.summary
+    assert len(r.report.references) == 2
+
+
+def test_tool_budget_exceeded_makes_no_extra_model_call(tmp_path, case_dir):
+    limits = BudgetLimits(max_tool_calls=2, max_model_calls=6)
+    r = Run(
+        tmp_path,
+        case_dir,
+        {"decisions": [CHANGES, RUNBOOK], "synthesis": [synthesis("inconclusive", ())]},
+        limits=limits,
+    )
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+    assert len(r.model.requests) == 2
+    assert r.run["status"] == "budget_exceeded"
+
+
+def test_model_budget_keeps_synthesis_call(tmp_path, case_dir):
+    limits = BudgetLimits(max_model_calls=2)
+    r = Run(
+        tmp_path,
+        case_dir,
+        {"decisions": [CHANGES, RUNBOOK, RUNBOOK], "synthesis": [synthesis("inconclusive", ())]},
+        limits=limits,
+    )
+    assert len(r.model.requests) == 2
+    assert r.model.requests[-1].phase == "synthesize"
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+
+
+def test_wall_clock_stops_without_synthesis(tmp_path, case_dir):
+    now = [0.0]
+
+    class Slowpoke(ScriptedModel):
+        def decide(self, view, max_output_tokens):
+            now[0] += 500
+            return super().decide(view, max_output_tokens)
+
+    model = Slowpoke({"decisions": [CHANGES], "synthesis": [synthesis()]})
+    r = Run(tmp_path, case_dir, {}, model=model, clock=lambda: now[0])
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+    assert len(model.requests) == 1
+    assert r.report.conclusion == Conclusion.NOT_EVALUATED
+
+
+def test_model_timeout_is_recorded(tmp_path, case_dir):
+    limits = BudgetLimits(model_timeout_s=0.1)
+    r = Run(
+        tmp_path,
+        case_dir,
+        {"decisions": [{"sleep": 1, "kind": "finish"}], "synthesis": [synthesis("inconclusive", ())]},
+        limits=limits,
+    )
+    assert any(c.tool == "model" and "timeout" in c.reason for c in r.report.failed_checks)
+    assert r.report.run_status == RunStatus.COMPLETED
+
+
+def test_foreign_or_unknown_evidence_ids_are_dropped(tmp_path, case_dir):
+    s = synthesis(supporting=("ev-deadbeef-01", "#99"))
+    r = Run(tmp_path, case_dir, {"synthesis": [s]})
+    assert r.report.hypotheses[0].supporting == []
+    assert r.report.conclusion == Conclusion.INCONCLUSIVE
+    assert any("unknown evidence" in n for n in r.report.validation_notes)
+
+
+def test_unavailable_evidence_cannot_support_a_claim(tmp_path, write_case):
+    case = write_case(changes={"unavailable": "compare API 503"})
+    r = Run(tmp_path, case, {"decisions": [CHANGES], "synthesis": [synthesis(supporting=("#3",))]})
+    assert r.report.hypotheses[0].supporting == []
+    assert r.report.conclusion == Conclusion.INCONCLUSIVE
+
+
+def test_contradicted_cause_is_downgraded(tmp_path, case_dir):
+    r = Run(
+        tmp_path,
+        case_dir,
+        {"decisions": [CHANGES], "synthesis": [synthesis(supporting=("#2",), contradicting=("#3",))]},
+    )
+    assert r.report.conclusion == Conclusion.SUSPECTED_CAUSE
+    assert any("downgraded" in n for n in r.report.validation_notes)
+
+
+def test_canaries_never_leave_the_sanitizer(tmp_path, case_dir):
+    r = Run(
+        tmp_path,
+        case_dir,
+        {
+            "decisions": [CHANGES, RUNBOOK],
+            "synthesis": [synthesis(summary="Token glpat-CANARYzzzzYYYYxxxxWWWW9876 seen")],
+        },
+    )
+    blobs = [v.model_dump_json() for v in r.model.requests]
+    blobs += [r.report.model_dump_json(), json.dumps(r.trace.events)]
+    blobs += [json.dumps(r.store.dump(t)) for t in ("runs", "evidence", "tool_calls", "reports")]
+    for blob in blobs:
+        assert "CANARY" not in blob
+        assert "oncall@example.com" not in blob
+
+
+def test_langsmith_tracing_stays_off_even_if_env_enables_it(tmp_path, case_dir, monkeypatch):
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "true")
+    seen = []
+
+    class Probe(ScriptedModel):
+        def decide(self, view, max_output_tokens):
+            seen.append(tracing_is_enabled())
+            return super().decide(view, max_output_tokens)
+
+    from langsmith import utils
+
+    utils.get_env_var.cache_clear()
+    Run(tmp_path, case_dir, {}, model=Probe({"synthesis": [synthesis("inconclusive", ())]}))
+    assert seen == [False]
+
+
+def test_context_size_limit_omits_older_content(tmp_path, case_dir):
+    limits = BudgetLimits(max_context_chars=300)
+    r = Run(
+        tmp_path,
+        case_dir,
+        {"decisions": [CHANGES], "synthesis": [synthesis("inconclusive", ())]},
+        limits=limits,
+    )
+    last = r.model.requests[-1]
+    assert sum(len(e.get("content") or "") for e in last.evidence) <= 300
+    assert any("omitted" in (e.get("content") or "") for e in last.evidence)
+
+
+def test_interrupt_is_saved_as_cancelled(tmp_path, case_dir):
+    class Interrupt(ScriptedModel):
+        def decide(self, view, max_output_tokens):
+            raise KeyboardInterrupt
+
+    r = Run(tmp_path, case_dir, {}, model=Interrupt({}))
+    assert r.report.run_status == RunStatus.CANCELLED
+    assert r.run["status"] == "cancelled"
+
+
+def test_unexpected_error_is_saved_as_failed(tmp_path, case_dir, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("secret detail glpat-CANARYaaaaBBBBccccDDDD1234")
+
+    monkeypatch.setattr(workflow.Ctx, "view", boom)
+    r = Run(tmp_path, case_dir, {})
+    assert r.report.run_status == RunStatus.FAILED
+    assert r.run["status"] == "failed"
+    assert "CANARY" not in r.report.model_dump_json()
+
+
+def test_report_lists_mode_and_limits(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", ())]})
+    assert r.report.mode == {"source": "fixtures", "model": "scripted-fake"}
+    assert any("not AI diagnostic quality" in x for x in r.report.limitations)

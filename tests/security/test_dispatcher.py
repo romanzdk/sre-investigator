@@ -47,7 +47,11 @@ def test_pipeline_context_lists_failed_jobs_and_safe_url(case_dir):
         ("get_pipeline_context", {"project_id": 101, "pipeline_id": 4999}, "outside the investigation scope"),
         ("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001, "url": "https://x"}, "invalid"),
         ("get_job_log_excerpt", {"project_id": 101, "job_id": 9100}, "does not belong"),
-        ("search_past_incidents", {"service": "billing-sync", "query": "x"}, "outside the investigation scope"),
+        (
+            "search_past_incidents",
+            {"service": "billing-sync", "query": "x"},
+            "outside the investigation scope",
+        ),
         ("search_past_incidents", {"service": "orders-etl", "query": "project = OPS OR 1=1"}, "invalid"),
         ("get_changes", {"project_id": 101, "before": "../../x", "after": "bbbbbbb"}, "invalid"),
     ],

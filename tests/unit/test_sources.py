@@ -10,7 +10,10 @@ CASE = {
         "id": 5001,
         "project_id": 101,
         "status": "failed",
-        "jobs": [{"id": 9001, "name": "load", "status": "failed"}, {"id": 9002, "name": "dq", "status": "failed"}],
+        "jobs": [
+            {"id": 9001, "name": "load", "status": "failed"},
+            {"id": 9002, "name": "dq", "status": "failed"},
+        ],
     },
     "job_logs": {"9001": "ERROR boom", "9002": {"unavailable": "log expired"}},
     "jobs_index": {"9100": {"pipeline_id": 4999, "project_id": 101}},

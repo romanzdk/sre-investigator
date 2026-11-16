@@ -31,8 +31,14 @@ SYNTHETIC_CASE = {
         "created_at": "2026-03-10T08:00:00+00:00",
         "web_url": "https://git.example.invalid/data/orders-etl/-/pipelines/5001?private_token=CANARYurl",
         "jobs": [
-            {"id": 9001, "name": "load_orders", "stage": "load", "status": "failed",
-             "failure_reason": "script_failure", "finished_at": "2026-03-10T08:05:00+00:00"},
+            {
+                "id": 9001,
+                "name": "load_orders",
+                "stage": "load",
+                "status": "failed",
+                "failure_reason": "script_failure",
+                "finished_at": "2026-03-10T08:05:00+00:00",
+            },
             {"id": 9002, "name": "lint", "stage": "test", "status": "success"},
         ],
     },
@@ -40,23 +46,39 @@ SYNTHETIC_CASE = {
     "job_logs": {
         "9001": "\n".join(
             [f"INFO step {i}" for i in range(50)]
-            + ["export TOKEN=glpat-CANARYaaaaBBBBccccDDDD1234",
-               "ERROR column orders.discount_code does not exist",
-               "contact oncall@example.com"]
+            + [
+                "export TOKEN=glpat-CANARYaaaaBBBBccccDDDD1234",
+                "ERROR column orders.discount_code does not exist",
+                "contact oncall@example.com",
+            ]
             + [f"INFO cleanup {i}" for i in range(5)]
         ),
         "9100": "ERROR other pipeline",
     },
     "changes": [
         {"sha": "bbbbbbb", "committed_at": "2026-03-10T07:50:00+00:00", "title": "drop discount_code column"},
-        {"sha": "ccccccc", "committed_at": "2026-03-11T09:00:00+00:00", "title": "FIX: restore column (later)"},
+        {
+            "sha": "ccccccc",
+            "committed_at": "2026-03-11T09:00:00+00:00",
+            "title": "FIX: restore column (later)",
+        },
     ],
     "incidents": [
-        {"key": "OPS-1", "service": "orders-etl", "created_at": "2026-01-05T10:00:00+00:00",
-         "summary": "load failed after column rename", "resolved_at": "2026-01-05T12:00:00+00:00",
-         "resolution": "re-added the column"},
-        {"key": "OPS-9", "service": "orders-etl", "created_at": "2026-03-12T10:00:00+00:00",
-         "summary": "postmortem of this incident", "resolution": "future info"},
+        {
+            "key": "OPS-1",
+            "service": "orders-etl",
+            "created_at": "2026-01-05T10:00:00+00:00",
+            "summary": "load failed after column rename",
+            "resolved_at": "2026-01-05T12:00:00+00:00",
+            "resolution": "re-added the column",
+        },
+        {
+            "key": "OPS-9",
+            "service": "orders-etl",
+            "created_at": "2026-03-12T10:00:00+00:00",
+            "summary": "postmortem of this incident",
+            "resolution": "future info",
+        },
     ],
 }
 

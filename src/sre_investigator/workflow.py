@@ -1,0 +1,539 @@
+"""The investigation workflow: one bounded LangGraph loop around scoped, sanitized tools."""
+
+import json
+import secrets
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from importlib.metadata import version
+from typing import Any
+
+from langgraph.graph import END, START, StateGraph
+from langsmith.run_helpers import tracing_context
+from pydantic import BaseModel, ValidationError
+
+from sre_investigator.config import Settings
+from sre_investigator.llm import Model, prompt_version
+from sre_investigator.models import (
+    Conclusion,
+    Decision,
+    Evidence,
+    EvidenceStatus,
+    FailedCheck,
+    Hypothesis,
+    InvestigationInput,
+    InvestigationScope,
+    Metrics,
+    ModelView,
+    Observation,
+    Reference,
+    Report,
+    ReportDraft,
+    RunStatus,
+    ScopeError,
+    build_scope,
+)
+from sre_investigator.policy import Budget, BudgetExceeded, ToolDenied, run_with_timeout
+from sre_investigator.rendering import render_json, render_markdown
+from sre_investigator.sanitization import POLICY_VERSION, Sanitizer
+from sre_investigator.sources import RunbookStore, Source
+from sre_investigator.storage import Store
+from sre_investigator.tools import TOOL_DESCRIPTIONS, Dispatcher
+from sre_investigator.tracing import TraceSink
+
+TASK = (
+    "Investigate the failure of the pipeline in scope. Separate confirmed observations from hypotheses, "
+    "cite evidence ids for every claim and propose the next diagnostic step. If the cause cannot be "
+    "determined, say so."
+)
+OMITTED = "[content omitted for context size; cite by id]"
+MAX_REPAIRS = 1
+
+
+class ModelCallError(Exception):
+    pass
+
+
+class State(BaseModel):
+    input: InvestigationInput
+    next: str = ""
+    pending: Decision | None = None
+    observations: list[Observation] = []
+    hypotheses: list[Hypothesis] = []
+    missing: list[str] = []
+    repairs: int = 0
+    draft: ReportDraft | None = None
+    run_status: RunStatus = RunStatus.RUNNING
+    termination: str = ""
+    notes: list[str] = []
+
+
+class Ctx:
+    def __init__(
+        self,
+        settings: Settings,
+        source: Source,
+        model: Model,
+        store: Store,
+        trace: TraceSink,
+        clock: Callable[[], float],
+        now: Callable[[], datetime],
+    ) -> None:
+        self.settings = settings
+        self.limits = settings.budget
+        self.source = source
+        self.model = model
+        self.store = store
+        self.trace = trace
+        self.now = now
+        self.budget = Budget(self.limits, clock)
+        self.sanitizer = Sanitizer(
+            secrets.token_bytes(32), settings.pseudonymize_patterns, settings.forbidden_patterns
+        )
+        self.scope: InvestigationScope | None = None
+        self.dispatcher: Dispatcher | None = None
+        self.model_failures: list[FailedCheck] = []
+        self.tokens: dict[str, int] = {}
+        self.versions = {
+            "app": version("sre-investigator"),
+            "prompt": prompt_version(),
+            "policy": POLICY_VERSION,
+            "model": model.name,
+        }
+
+    @property
+    def run_id(self) -> str:
+        return self.scope.investigation_id if self.scope else ""
+
+    def start(self, scope: InvestigationScope) -> None:
+        self.scope = scope
+        self.dispatcher = Dispatcher(
+            scope=scope,
+            source=self.source,
+            runbooks=RunbookStore(self.settings.runbook_root),
+            sanitizer=self.sanitizer,
+            budget=self.budget,
+            limits=self.limits,
+            now=self.now,
+            on_call=self._on_tool_call,
+        )
+        self.store.start_run(scope, self.versions, self.now())
+        self.trace.emit(
+            "run_started",
+            run_id=scope.investigation_id,
+            project_id=scope.project_id,
+            source_mode=scope.source_mode,
+            model=self.model.name,
+            app_version=self.versions["app"],
+            prompt_version=self.versions["prompt"],
+            policy_version=POLICY_VERSION,
+        )
+
+    def _on_tool_call(self, tool: str, status: str, seconds: float) -> None:
+        ms = int(seconds * 1000)
+        self.store.add_tool_call(self.run_id, tool, status, ms, self.now())
+        self.trace.emit("tool_call", run_id=self.run_id, tool=tool, status=status, duration_ms=ms)
+
+    def call_tool(self, tool: str, args: dict[str, Any]) -> Evidence:
+        assert self.dispatcher is not None
+        ev = self.dispatcher.call(tool, args)
+        self.store.add_evidence(ev)
+        return ev
+
+    @property
+    def evidence(self) -> dict[str, Evidence]:
+        return self.dispatcher.evidence if self.dispatcher else {}
+
+    @property
+    def failed_checks(self) -> list[FailedCheck]:
+        return (self.dispatcher.failed_checks if self.dispatcher else []) + self.model_failures
+
+    def view(self, phase: str) -> ModelView:
+        assert self.scope is not None
+        items: list[dict[str, Any]] = [
+            {
+                "evidence_id": e.evidence_id,
+                "tool": e.tool,
+                "status": e.status.value,
+                "source_ref": e.source_ref,
+                "source_time": e.source_time.isoformat() if e.source_time else None,
+                "truncated": e.truncated,
+                "content": e.content if e.status is EvidenceStatus.OK else e.detail,
+            }
+            for e in self.evidence.values()
+        ]
+        total = sum(len(i["content"] or "") for i in items)
+        for item in items:
+            if total <= self.limits.max_context_chars:
+                break
+            total -= len(item["content"] or "") - len(OMITTED)
+            item["content"] = OMITTED
+        return ModelView(
+            investigation_id=self.scope.investigation_id,
+            phase="decide" if phase == "decide" else "synthesize",
+            task=TASK,
+            scope={
+                "project_id": self.scope.project_id,
+                "pipeline_id": self.scope.pipeline_id,
+                "services": list(self.scope.services),
+                "time_until": self.scope.time_until.isoformat(),
+                "tools": {t: TOOL_DESCRIPTIONS[t] for t in sorted(self.scope.allowed_tools)},
+            },
+            evidence=items,
+            failed_checks=self.failed_checks,
+            budget=self.budget.snapshot(),
+            prompt_version=self.versions["prompt"],
+        )
+
+    def ask_model(self, phase: str) -> dict[str, Any]:
+        view = self.view(phase)
+        call = self.model.decide if phase == "decide" else self.model.synthesize
+        started = time.monotonic()
+        status = "ok"
+        try:
+            return run_with_timeout(
+                lambda: call(view, self.limits.max_output_tokens),
+                self.budget.timeout_for(self.limits.model_timeout_s),
+            )
+        except TimeoutError:
+            status = "timeout"
+            raise
+        except Exception as exc:
+            status = "error"
+            raise ModelCallError(type(exc).__name__) from exc
+        finally:
+            usage = self.model.last_usage or {}
+            for k, v in usage.items():
+                self.tokens[k] = self.tokens.get(k, 0) + v
+            self.trace.emit(
+                "model_call",
+                run_id=self.run_id,
+                kind=phase,
+                model=self.model.name,
+                status=status,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                input_tokens=usage.get("input_tokens"),
+                output_tokens=usage.get("output_tokens"),
+            )
+
+
+def _budget_stop(exc: BudgetExceeded) -> dict[str, Any]:
+    return {
+        "run_status": RunStatus.BUDGET_EXCEEDED,
+        "termination": f"budget: {exc.kind}",
+        "next": "synthesize",
+    }
+
+
+def build_graph(ctx: Ctx) -> Any:
+    def validate(state: State) -> dict[str, Any]:
+        try:
+            scope = build_scope(
+                state.input, ctx.settings, source_mode=_source_mode(ctx.source), model_mode=ctx.model.name
+            )
+        except ScopeError as exc:
+            ctx.start(_empty_scope(state.input, ctx))
+            return {"run_status": RunStatus.BLOCKED, "termination": f"scope: {exc}", "next": "finalize"}
+        ctx.start(scope)
+        return {"next": "collect"}
+
+    def collect(state: State) -> dict[str, Any]:
+        assert ctx.scope is not None
+        try:
+            ev = ctx.call_tool(
+                "get_pipeline_context",
+                {"project_id": ctx.scope.project_id, "pipeline_id": ctx.scope.pipeline_id},
+            )
+            if ev.status is EvidenceStatus.UNSUPPORTED:
+                return {
+                    "run_status": RunStatus.BLOCKED,
+                    "termination": "source unsupported",
+                    "next": "finalize",
+                }
+            if ev.status is EvidenceStatus.OK and ev.content:
+                for job in json.loads(ev.content).get("failed_jobs", []):
+                    ctx.call_tool(
+                        "get_job_log_excerpt", {"project_id": ctx.scope.project_id, "job_id": job["id"]}
+                    )
+        except BudgetExceeded as exc:
+            return _budget_stop(exc)
+        except (ToolDenied, ValueError, KeyError, TypeError) as exc:
+            return {
+                "notes": [*state.notes, f"initial context incomplete ({type(exc).__name__})"],
+                "next": "reason",
+            }
+        return {"next": "reason"}
+
+    def reason(state: State) -> dict[str, Any]:
+        if not ctx.budget.can_plan():
+            kind = "wall_clock" if ctx.budget.deadline_passed() else "model_calls"
+            return _budget_stop(BudgetExceeded(kind))
+        ctx.budget.reserve_model(for_synthesis=False)
+        try:
+            raw = ctx.ask_model("decide")
+        except TimeoutError:
+            ctx.model_failures.append(FailedCheck(tool="model", reason="decide: timeout"))
+            return {"termination": "model timeout", "next": "synthesize"}
+        except ModelCallError as exc:
+            ctx.model_failures.append(FailedCheck(tool="model", reason=f"decide: {exc}"))
+            return {"termination": "model error", "next": "synthesize"}
+        try:
+            decision = Decision.model_validate(raw)
+        except ValidationError:
+            notes = [*state.notes, "invalid model output in decide phase"]
+            if state.repairs < MAX_REPAIRS:
+                return {
+                    "repairs": state.repairs + 1,
+                    "notes": [*notes[:-1], notes[-1] + ", retried"],
+                    "next": "reason",
+                }
+            return {"notes": notes, "termination": "invalid model output", "next": "synthesize"}
+        update: dict[str, Any] = {
+            "observations": decision.observations,
+            "hypotheses": decision.hypotheses,
+            "missing": decision.missing,
+        }
+        if decision.kind == "finish":
+            return update | {"termination": "model finished", "next": "synthesize"}
+        return update | {"pending": decision, "next": "check"}
+
+    def check(state: State) -> dict[str, Any]:
+        assert state.pending is not None and state.pending.tool is not None
+        try:
+            ctx.call_tool(state.pending.tool, state.pending.args)
+        except ToolDenied:
+            pass
+        except BudgetExceeded as exc:
+            return _budget_stop(exc)
+        return {"pending": None, "next": "reason"}
+
+    def synthesize(state: State) -> dict[str, Any]:
+        for attempt in range(MAX_REPAIRS + 1):
+            try:
+                ctx.budget.reserve_model(for_synthesis=True)
+            except BudgetExceeded as exc:
+                note = f"no synthesis: budget {exc.kind}"
+                status = RunStatus.BUDGET_EXCEEDED if attempt == 0 else state.run_status
+                return {"notes": [*state.notes, note], "run_status": status, "next": "finalize"}
+            try:
+                return {"draft": ReportDraft.model_validate(ctx.ask_model("synthesize")), "next": "finalize"}
+            except ValidationError:
+                state.notes.append(f"invalid model output in synthesis (attempt {attempt + 1})")
+            except TimeoutError:
+                ctx.model_failures.append(FailedCheck(tool="model", reason="synthesize: timeout"))
+                break
+            except ModelCallError as exc:
+                ctx.model_failures.append(FailedCheck(tool="model", reason=f"synthesize: {exc}"))
+                break
+        return {"notes": state.notes, "next": "finalize"}
+
+    def route(state: State) -> str:
+        return state.next
+
+    graph = StateGraph(State)
+    for name, fn in [
+        ("validate", validate),
+        ("collect", collect),
+        ("reason", reason),
+        ("check", check),
+        ("synthesize", synthesize),
+    ]:
+        graph.add_node(name, fn)
+    graph.add_node("finalize", lambda s: {})
+    graph.add_edge(START, "validate")
+    nodes = ["collect", "reason", "check", "synthesize", "finalize"]
+    for name in ["validate", "collect", "reason", "check", "synthesize"]:
+        graph.add_conditional_edges(name, route, nodes)
+    graph.add_edge("finalize", END)
+    return graph.compile()
+
+
+def _source_mode(source: Source) -> Any:
+    return "live" if source.kind == "live" else "fixtures"
+
+
+def _empty_scope(inp: InvestigationInput, ctx: Ctx) -> InvestigationScope:
+    return InvestigationScope(
+        investigation_id=inp.investigation_id,
+        project_id=inp.project_id,
+        pipeline_id=inp.pipeline_id,
+        services=(),
+        allowed_tools=frozenset(),
+        time_until=inp.incident_time,
+        source_mode=_source_mode(ctx.source),
+        model_mode=ctx.model.name,
+    )
+
+
+def _check_refs(ids: list[str], usable: dict[str, Evidence], notes: list[str], what: str) -> list[str]:
+    kept = []
+    for i in ids:
+        if i not in usable:
+            notes.append(f"{what}: dropped unknown evidence id {i!r}")
+        elif usable[i].status is not EvidenceStatus.OK:
+            notes.append(f"{what}: evidence {i} is {usable[i].status.value} and cannot support a claim")
+        else:
+            kept.append(i)
+    return kept
+
+
+def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[str]) -> ReportDraft:
+    observations = []
+    for o in draft.observations:
+        ids = _check_refs(o.evidence_ids, evidence, notes, "observation")
+        if ids:
+            observations.append(o.model_copy(update={"evidence_ids": ids}))
+        else:
+            notes.append(f"observation dropped (no valid evidence): {o.statement[:60]!r}")
+    hypotheses = [
+        h.model_copy(
+            update={
+                "supporting": _check_refs(h.supporting, evidence, notes, "hypothesis"),
+                "contradicting": [i for i in h.contradicting if i in evidence],
+            }
+        )
+        for h in draft.hypotheses
+    ]
+    conclusion = draft.conclusion
+    supported = [h for h in hypotheses if h.supporting]
+    if conclusion is Conclusion.SUPPORTED_CAUSE and not any(not h.contradicting for h in supported):
+        conclusion = Conclusion.SUSPECTED_CAUSE if supported else Conclusion.INCONCLUSIVE
+        notes.append(f"conclusion downgraded from supported_cause to {conclusion.value}")
+    if conclusion is Conclusion.SUSPECTED_CAUSE and not supported:
+        conclusion = Conclusion.INCONCLUSIVE
+        notes.append("conclusion downgraded from suspected_cause to inconclusive")
+    return draft.model_copy(
+        update={"observations": observations, "hypotheses": hypotheses, "conclusion": conclusion}
+    )
+
+
+def _clean_text(value: Any, sanitizer: Sanitizer, notes: list[str]) -> Any:
+    if isinstance(value, str):
+        cleaned = sanitizer.clean(value)
+        if cleaned.text is None:
+            notes.append("output policy withheld a text field")
+            return "[withheld by output policy]"
+        if cleaned.redactions:
+            notes.append("output policy redacted model text")
+        return cleaned.text
+    if isinstance(value, list):
+        return [_clean_text(v, sanitizer, notes) for v in value]
+    if isinstance(value, dict):
+        return {k: _clean_text(v, sanitizer, notes) for k, v in value.items()}
+    return value
+
+
+def _limitations(ctx: Ctx) -> list[str]:
+    out = [
+        "Evidence ids are checked for existence and ownership, not for whether they really support a claim.",
+        "Time correlation is not proof of cause. Unavailable sources are missing information, not health.",
+    ]
+    if ctx.model.name == "scripted-fake":
+        out.insert(0, "Scripted test model: this report checks the software path, not AI diagnostic quality.")
+    if _source_mode(ctx.source) == "fixtures":
+        out.insert(0, "Synthetic fixture data, not a real incident.")
+    return out
+
+
+def finalize(ctx: Ctx, state: State, wall_ms: int) -> Report:
+    notes = list(state.notes)
+    status = state.run_status
+    if status is RunStatus.RUNNING:
+        status = RunStatus.COMPLETED
+    evidence = ctx.evidence
+    if state.draft is not None and status not in (RunStatus.BLOCKED, RunStatus.FAILED, RunStatus.CANCELLED):
+        body: dict[str, Any] = _validated(state.draft, evidence, notes).model_dump()
+    else:
+        reason = state.termination or status.value
+        body = {
+            "summary": f"No model synthesis ({reason}). {len(evidence)} evidence item(s) collected; "
+            "see references. No diagnosis was made.",
+            "conclusion": Conclusion.NOT_EVALUATED,
+            "missing_evidence": list(state.missing),
+            "next_step": "Review the referenced evidence manually; "
+            "fix the blocker or rerun with a larger budget.",
+        }
+    body = _clean_text(body, ctx.sanitizer, notes)
+    report = Report(
+        investigation_id=ctx.run_id or state.input.investigation_id,
+        run_status=status,
+        conclusion=body.pop("conclusion"),
+        mode={"source": _source_mode(ctx.source), "model": ctx.model.name},
+        failed_checks=_clean_text([c.model_dump() for c in ctx.failed_checks], ctx.sanitizer, notes),
+        references=[
+            Reference(
+                evidence_id=e.evidence_id,
+                tool=e.tool,
+                source_ref=e.source_ref,
+                ref_url=e.ref_url,
+                status=e.status,
+            )
+            for e in evidence.values()
+        ],
+        metrics=Metrics(
+            tool_calls=ctx.budget.tool_calls,
+            model_calls=ctx.budget.model_calls,
+            wall_ms=wall_ms,
+            input_tokens=ctx.tokens.get("input_tokens"),
+            output_tokens=ctx.tokens.get("output_tokens"),
+        ),
+        limitations=_limitations(ctx),
+        validation_notes=notes,
+        versions=ctx.versions,
+        **body,
+    )
+    if ctx.scope is not None:
+        ctx.store.finish_run(
+            ctx.run_id,
+            report.run_status,
+            report.conclusion,
+            state.termination or status.value,
+            render_json(report),
+            render_markdown(report),
+            ctx.now(),
+        )
+        ctx.trace.emit(
+            "run_finished",
+            run_id=ctx.run_id,
+            run_status=report.run_status.value,
+            conclusion=report.conclusion.value,
+            termination=state.termination or status.value,
+            tool_calls=report.metrics.tool_calls,
+            model_calls=report.metrics.model_calls,
+            evidence_count=len(evidence),
+            redactions=sum(e.redactions for e in evidence.values()),
+        )
+    return report
+
+
+def run_investigation(
+    inp: InvestigationInput,
+    settings: Settings,
+    *,
+    source: Source,
+    model: Model,
+    store: Store,
+    trace: TraceSink,
+    clock: Callable[[], float] = time.monotonic,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> Report:
+    ctx = Ctx(settings, source, model, store, trace, clock, now)
+    graph = build_graph(ctx)
+    started = time.monotonic()
+    state = State(input=inp)
+    try:
+        with tracing_context(enabled=False):
+            state = State.model_validate(graph.invoke(state, config={"recursion_limit": 100}))
+    except KeyboardInterrupt:
+        state = state.model_copy(
+            update={"run_status": RunStatus.CANCELLED, "termination": "cancelled", "draft": None}
+        )
+    except Exception as exc:
+        state = state.model_copy(
+            update={
+                "run_status": RunStatus.FAILED,
+                "termination": f"error: {type(exc).__name__}",
+                "draft": None,
+            }
+        )
+    return finalize(ctx, state, int((time.monotonic() - started) * 1000))

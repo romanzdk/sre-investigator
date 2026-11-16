@@ -139,20 +139,28 @@ class Sanitizer:
         for rx in _VALUE_RULES:
             text = sub(
                 rx,
-                lambda m: None
-                if m.group(2).strip("\"'") == REDACTED
-                else m.group(1) + REDACTED + (m.group(3) if m.lastindex == 3 else ""),
+                lambda m: (
+                    None
+                    if m.group(2).strip("\"'") == REDACTED
+                    else m.group(1) + REDACTED + (m.group(3) if m.lastindex == 3 else "")
+                ),
                 text,
             )
         text = sub(
             _EMAIL,
-            lambda m: None
-            if m.group().endswith(_PSEUDONYM_DOMAIN)
-            else f"user-{self._pseudonym(m.group().lower())}{_PSEUDONYM_DOMAIN}",
+            lambda m: (
+                None
+                if m.group().endswith(_PSEUDONYM_DOMAIN)
+                else f"user-{self._pseudonym(m.group().lower())}{_PSEUDONYM_DOMAIN}"
+            ),
             text,
         )
         for name, rx in self._pseudonymize.items():
-            text = sub(rx, lambda m, name=name: f"{name}-{self._pseudonym(m.group())}", text)
+
+            def label(m: re.Match[str], name: str = name) -> str:
+                return f"{name}-{self._pseudonym(m.group())}"
+
+            text = sub(rx, label, text)
         return Cleaned(text, count)
 
 
@@ -163,9 +171,7 @@ def safe_reference_url(url: str) -> str | None:
         if not host:
             return None
         netloc = f"{host}:{parts.port}" if parts.port else host
-        query = urlencode(
-            [(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in SECRET_PARAM_NAMES]
-        )
+        query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in SECRET_PARAM_NAMES])
         return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
     except ValueError:
         return None

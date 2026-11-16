@@ -1,3 +1,4 @@
+import contextvars
 import threading
 import time
 from collections.abc import Callable
@@ -67,7 +68,10 @@ class Budget:
 
 
 def run_with_timeout[T](fn: Callable[[], T], timeout_s: float) -> T:
-    """Stop waiting after timeout_s. The worker is a daemon thread, so a hung call cannot block exit."""
+    """Stop waiting after timeout_s. The worker is a daemon thread, so a hung call cannot block exit.
+
+    The caller's context is copied so settings like the disabled LangSmith tracing apply in the worker.
+    """
     box: dict[str, Any] = {}
 
     def target() -> None:
@@ -76,7 +80,8 @@ def run_with_timeout[T](fn: Callable[[], T], timeout_s: float) -> T:
         except BaseException as exc:
             box["error"] = exc
 
-    worker = threading.Thread(target=target, daemon=True)
+    context = contextvars.copy_context()
+    worker = threading.Thread(target=context.run, args=(target,), daemon=True)
     worker.start()
     worker.join(max(timeout_s, 0.0))
     if worker.is_alive():
