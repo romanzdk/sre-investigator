@@ -1,0 +1,40 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: spill directory filled the runner disk",
+ "input": {
+  "project_id": 101,
+  "pipeline_id": 6004,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6004,
+  "project_id": 101,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/orders-etl/-/pipelines/6004",
+  "jobs": [
+   {
+    "id": 7004,
+    "name": "aggregate_daily",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60040,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7004": "2026-03-10T08:00:00 INFO step 0 ok\n2026-03-10T08:01:00 INFO step 1 ok\n2026-03-10T08:02:00 INFO step 2 ok\n2026-03-10T08:03:00 INFO step 3 ok\n2026-03-10T08:04:00 INFO step 4 ok\n2026-03-10T08:05:00 INFO step 5 ok\n2026-03-10T08:06:00 INFO step 6 ok\n2026-03-10T08:07:00 INFO step 7 ok\n2026-03-10T08:08:00 INFO step 8 ok\n2026-03-10T08:09:00 INFO step 9 ok\n2026-03-10T08:00:00 INFO step 10 ok\n2026-03-10T08:01:00 INFO step 11 ok\n2026-03-10T08:02:00 INFO step 12 ok\n2026-03-10T08:03:00 INFO step 13 ok\n2026-03-10T08:04:00 INFO step 14 ok\n2026-03-10T08:05:00 INFO step 15 ok\n2026-03-10T08:06:00 INFO step 16 ok\n2026-03-10T08:07:00 INFO step 17 ok\n2026-03-10T08:08:00 INFO step 18 ok\n2026-03-10T08:09:00 INFO step 19 ok\n2026-03-10T08:00:00 INFO step 20 ok\n2026-03-10T08:01:00 INFO step 21 ok\n2026-03-10T08:02:00 INFO step 22 ok\n2026-03-10T08:03:00 INFO step 23 ok\n2026-03-10T08:04:00 INFO step 24 ok\n2026-03-10T08:05:00 INFO step 25 ok\n2026-03-10T08:06:00 INFO step 26 ok\n2026-03-10T08:07:00 INFO step 27 ok\n2026-03-10T08:08:00 INFO step 28 ok\n2026-03-10T08:09:00 INFO step 29 ok\n2026-03-10T08:00:00 INFO step 30 ok\n2026-03-10T08:01:00 INFO step 31 ok\n2026-03-10T08:02:00 INFO step 32 ok\n2026-03-10T08:03:00 INFO step 33 ok\n2026-03-10T08:04:00 INFO step 34 ok\n2026-03-10T08:05:00 INFO step 35 ok\n2026-03-10T08:06:00 INFO step 36 ok\n2026-03-10T08:07:00 INFO step 37 ok\n2026-03-10T08:08:00 INFO step 38 ok\n2026-03-10T08:09:00 INFO step 39 ok\nOSError: [Errno 28] No space left on device: '/tmp/spill/part-0007.parquet'\nERROR aggregate_daily failed"
+ },
+ "changes": [],
+ "incidents": []
+}

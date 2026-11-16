@@ -1,0 +1,61 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_changes",
+   "args": {
+    "project_id": 101,
+    "before": "aaaaaaa",
+    "after": "bbbbbbb"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "503"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "load_inventory failed on HTTP 503 from inventory-api. The README-only commit just before is close in time but touches no code.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "inventory-api answered 503 on all retries.",
+     "evidence_ids": [
+      "#2"
+     ]
+    },
+    {
+     "statement": "The only change in range is a README edit.",
+     "evidence_ids": [
+      "#3"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "inventory-api was unavailable.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    },
+    {
+     "statement": "The README commit is unrelated to the failure.",
+     "supporting": [
+      "#3"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check inventory-api status for the failure window."
+  }
+ ]
+}

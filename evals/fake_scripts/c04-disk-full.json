@@ -1,0 +1,39 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "no space left"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "aggregate_daily ran out of disk while writing spill files.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "Errno 28 No space left on device while writing a spill file.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The runner disk filled up with spill files.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check runner disk size and input volume growth (runbook disk-full.md)."
+  }
+ ]
+}

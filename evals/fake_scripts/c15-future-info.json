@@ -1,0 +1,58 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_changes",
+   "args": {
+    "project_id": 101,
+    "before": "aaaaaaa",
+    "after": "bbbbbbb"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "search_past_incidents",
+   "args": {
+    "service": "orders-etl",
+    "query": "duplicate key"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "duplicate key"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "dedupe_orders hit a duplicate primary key.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "Unique violation on orders_pkey.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "Duplicate input rows reached the insert.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [
+    "input event history"
+   ],
+   "next_step": "Look for replayed or duplicated input events before 08:05 UTC."
+  }
+ ]
+}

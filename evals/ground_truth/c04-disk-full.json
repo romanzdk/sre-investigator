@@ -1,0 +1,20 @@
+{
+ "case": "c04-disk-full",
+ "split": "dev",
+ "category": "resource exhaustion",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_job_log_excerpt"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": "disk-full.md",
+ "notes": "Ground truth: input volume doubled, disk filled."
+}

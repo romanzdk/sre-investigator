@@ -1,0 +1,49 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "search_past_incidents",
+   "args": {
+    "service": "orders-etl",
+    "query": "timeout"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "timeout"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "refresh_daily timed out waiting for a lock on orders_daily. Past incident OPS-31 was a network timeout, a different symptom source.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "Lock timeout on orders_daily.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "Another session held a lock on orders_daily.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [
+    "lock holder"
+   ],
+   "next_step": "Find the session that held the lock on orders_daily around 08:05 UTC."
+  }
+ ]
+}

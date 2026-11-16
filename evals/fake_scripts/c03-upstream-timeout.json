@@ -1,0 +1,39 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "timed out"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "enrich_prices failed because pricing-api did not answer within the connect timeout on all 3 retries.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "Three connect timeouts to pricing-api, then failure.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "pricing-api was unreachable during the run.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check pricing-api health for 08:00-08:10 UTC before any retry (a human decision)."
+  }
+ ]
+}

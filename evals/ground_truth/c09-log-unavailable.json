@@ -1,0 +1,17 @@
+{
+ "case": "c09-log-unavailable",
+ "split": "dev",
+ "category": "missing logs",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "inconclusive"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "The log is unavailable; nothing can be supported."
+}

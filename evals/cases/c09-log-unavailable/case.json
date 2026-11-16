@@ -1,0 +1,42 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: job log expired",
+ "input": {
+  "project_id": 101,
+  "pipeline_id": 6009,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6009,
+  "project_id": 101,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/orders-etl/-/pipelines/6009",
+  "jobs": [
+   {
+    "id": 7009,
+    "name": "load_orders",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60090,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7009": {
+   "unavailable": "log expired (retention 30 days)"
+  }
+ },
+ "changes": [],
+ "incidents": []
+}

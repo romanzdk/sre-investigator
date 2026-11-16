@@ -1,0 +1,18 @@
+{
+ "case": "c08-conflicting",
+ "split": "dev",
+ "category": "conflicting evidence",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "suspected_cause",
+  "inconclusive"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "Ground truth: node-level memory pressure evicted the pod; the scripted claim must be downgraded."
+}

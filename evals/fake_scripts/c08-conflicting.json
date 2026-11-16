@@ -1,0 +1,42 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_changes",
+   "args": {
+    "project_id": 101,
+    "before": "aaaaaaa",
+    "after": "bbbbbbb"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "train_features was OOM-killed.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "The job was killed with OOMKilled.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The job ran out of memory.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": [
+      "#3"
+     ]
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Compare node memory pressure with the job's own peak usage."
+  }
+ ]
+}

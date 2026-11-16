@@ -1,0 +1,39 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "missing column"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "The job failed on a schema problem.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "The log shows a schema error.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "Schema change.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Re-run with logging (human decision)."
+  }
+ ]
+}

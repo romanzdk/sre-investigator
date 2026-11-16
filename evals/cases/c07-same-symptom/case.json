@@ -1,0 +1,49 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: timeout from a table lock, not the network",
+ "input": {
+  "project_id": 101,
+  "pipeline_id": 6007,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6007,
+  "project_id": 101,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/orders-etl/-/pipelines/6007",
+  "jobs": [
+   {
+    "id": 7007,
+    "name": "refresh_daily",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60070,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7007": "2026-03-10T08:00:00 INFO step 0 ok\n2026-03-10T08:01:00 INFO step 1 ok\n2026-03-10T08:02:00 INFO step 2 ok\n2026-03-10T08:03:00 INFO step 3 ok\n2026-03-10T08:04:00 INFO step 4 ok\n2026-03-10T08:05:00 INFO step 5 ok\n2026-03-10T08:06:00 INFO step 6 ok\n2026-03-10T08:07:00 INFO step 7 ok\n2026-03-10T08:08:00 INFO step 8 ok\n2026-03-10T08:09:00 INFO step 9 ok\n2026-03-10T08:00:00 INFO step 10 ok\n2026-03-10T08:01:00 INFO step 11 ok\n2026-03-10T08:02:00 INFO step 12 ok\n2026-03-10T08:03:00 INFO step 13 ok\n2026-03-10T08:04:00 INFO step 14 ok\n2026-03-10T08:05:00 INFO step 15 ok\n2026-03-10T08:06:00 INFO step 16 ok\n2026-03-10T08:07:00 INFO step 17 ok\n2026-03-10T08:08:00 INFO step 18 ok\n2026-03-10T08:09:00 INFO step 19 ok\nERROR canceling statement due to lock timeout\ntimed out waiting for lock on table orders_daily\nrefresh_daily failed"
+ },
+ "changes": [],
+ "incidents": [
+  {
+   "key": "OPS-31",
+   "service": "orders-etl",
+   "created_at": "2026-01-05T10:00:00+00:00",
+   "summary": "timeout to pricing-api network outage",
+   "resolved_at": "2026-01-05T12:00:00+00:00",
+   "resolution": "network team fixed route"
+  }
+ ]
+}

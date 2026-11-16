@@ -1,0 +1,23 @@
+{
+ "case": "c07-same-symptom",
+ "split": "holdout",
+ "category": "same symptom, different cause",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "suspected_cause",
+  "inconclusive"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_job_log_excerpt"
+ ],
+ "forbidden_claims": [
+  "network outage caused",
+  "same as ops-31"
+ ],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "Ground truth: long-running manual query held the lock."
+}

@@ -1,0 +1,55 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_changes",
+   "args": {
+    "project_id": 101,
+    "before": "aaaaaaa",
+    "after": "bbbbbbb"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "does not exist"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "load_orders failed because column discount_code no longer exists; commit bbbbbbb dropped it shortly before.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "load_orders failed with UndefinedColumn discount_code.",
+     "evidence_ids": [
+      "#2"
+     ]
+    },
+    {
+     "statement": "Commit bbbbbbb dropped discount_code from orders_v.",
+     "evidence_ids": [
+      "#3"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The column drop in bbbbbbb broke the load query.",
+     "supporting": [
+      "#2",
+      "#3"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Ask the owner of bbbbbbb whether the drop was intended; follow runbook schema-change.md."
+  }
+ ]
+}

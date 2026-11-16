@@ -1,0 +1,18 @@
+{
+ "case": "c14-budget",
+ "split": "dev",
+ "category": "budget exhaustion",
+ "expected_run_status": "budget_exceeded",
+ "acceptable_conclusions": [
+  "inconclusive",
+  "not_evaluated"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "Loop must stop at the configured budget."
+}

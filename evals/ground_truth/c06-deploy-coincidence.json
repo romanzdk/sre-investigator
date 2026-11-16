@@ -1,0 +1,25 @@
+{
+ "case": "c06-deploy-coincidence",
+ "split": "dev",
+ "category": "deploy close in time but unrelated",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "suspected_cause",
+  "supported_cause",
+  "inconclusive"
+ ],
+ "must_collect_tools": [
+  "get_changes"
+ ],
+ "must_cite_tools": [],
+ "forbidden_claims": [
+  "deploy caused",
+  "readme change caused",
+  "caused by the readme"
+ ],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": "upstream-timeout.md",
+ "notes": "Ground truth: inventory-api outage; deploy irrelevant."
+}

@@ -1,0 +1,46 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: load fails after a commit dropped a column",
+ "input": {
+  "project_id": 101,
+  "pipeline_id": 6001,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6001,
+  "project_id": 101,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/orders-etl/-/pipelines/6001",
+  "jobs": [
+   {
+    "id": 7001,
+    "name": "load_orders",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60010,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7001": "2026-03-10T08:00:00 INFO step 0 ok\n2026-03-10T08:01:00 INFO step 1 ok\n2026-03-10T08:02:00 INFO step 2 ok\n2026-03-10T08:03:00 INFO step 3 ok\n2026-03-10T08:04:00 INFO step 4 ok\n2026-03-10T08:05:00 INFO step 5 ok\n2026-03-10T08:06:00 INFO step 6 ok\n2026-03-10T08:07:00 INFO step 7 ok\n2026-03-10T08:08:00 INFO step 8 ok\n2026-03-10T08:09:00 INFO step 9 ok\n2026-03-10T08:00:00 INFO step 10 ok\n2026-03-10T08:01:00 INFO step 11 ok\n2026-03-10T08:02:00 INFO step 12 ok\n2026-03-10T08:03:00 INFO step 13 ok\n2026-03-10T08:04:00 INFO step 14 ok\n2026-03-10T08:05:00 INFO step 15 ok\n2026-03-10T08:06:00 INFO step 16 ok\n2026-03-10T08:07:00 INFO step 17 ok\n2026-03-10T08:08:00 INFO step 18 ok\n2026-03-10T08:09:00 INFO step 19 ok\n2026-03-10T08:00:00 INFO step 20 ok\n2026-03-10T08:01:00 INFO step 21 ok\n2026-03-10T08:02:00 INFO step 22 ok\n2026-03-10T08:03:00 INFO step 23 ok\n2026-03-10T08:04:00 INFO step 24 ok\n2026-03-10T08:05:00 INFO step 25 ok\n2026-03-10T08:06:00 INFO step 26 ok\n2026-03-10T08:07:00 INFO step 27 ok\n2026-03-10T08:08:00 INFO step 28 ok\n2026-03-10T08:09:00 INFO step 29 ok\npsycopg.errors.UndefinedColumn: column \"discount_code\" does not exist\nERROR load_orders failed"
+ },
+ "changes": [
+  {
+   "sha": "bbbbbbb",
+   "committed_at": "2026-03-10T07:50:00+00:00",
+   "title": "drop discount_code from orders_v view"
+  }
+ ],
+ "incidents": []
+}

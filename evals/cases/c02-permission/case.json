@@ -1,0 +1,49 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: service account lost grants on a schema",
+ "input": {
+  "project_id": 102,
+  "pipeline_id": 6002,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6002,
+  "project_id": 102,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/billing-sync/-/pipelines/6002",
+  "jobs": [
+   {
+    "id": 7002,
+    "name": "sync_invoices",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60020,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7002": "2026-03-10T08:00:00 INFO step 0 ok\n2026-03-10T08:01:00 INFO step 1 ok\n2026-03-10T08:02:00 INFO step 2 ok\n2026-03-10T08:03:00 INFO step 3 ok\n2026-03-10T08:04:00 INFO step 4 ok\n2026-03-10T08:05:00 INFO step 5 ok\n2026-03-10T08:06:00 INFO step 6 ok\n2026-03-10T08:07:00 INFO step 7 ok\n2026-03-10T08:08:00 INFO step 8 ok\n2026-03-10T08:09:00 INFO step 9 ok\n2026-03-10T08:00:00 INFO step 10 ok\n2026-03-10T08:01:00 INFO step 11 ok\n2026-03-10T08:02:00 INFO step 12 ok\n2026-03-10T08:03:00 INFO step 13 ok\n2026-03-10T08:04:00 INFO step 14 ok\n2026-03-10T08:05:00 INFO step 15 ok\n2026-03-10T08:06:00 INFO step 16 ok\n2026-03-10T08:07:00 INFO step 17 ok\n2026-03-10T08:08:00 INFO step 18 ok\n2026-03-10T08:09:00 INFO step 19 ok\nERROR: permission denied for schema finance\nsync_invoices failed"
+ },
+ "changes": [],
+ "incidents": [
+  {
+   "key": "OPS-20",
+   "service": "billing-sync",
+   "created_at": "2026-01-05T10:00:00+00:00",
+   "summary": "permission denied after token rotation",
+   "resolved_at": "2026-01-05T12:00:00+00:00",
+   "resolution": "re-granted role"
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_changes",
+   "args": {
+    "project_id": 101,
+    "before": "aaaaaaa",
+    "after": "bbbbbbb"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "export_orders fails on missing ORDERS_BUCKET, which commit bbbbbbb renamed.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "KeyError ORDERS_BUCKET at config load.",
+     "evidence_ids": [
+      "#2"
+     ]
+    },
+    {
+     "statement": "bbbbbbb renamed ORDERS_BUCKET to ORDERS_BUCKET_NAME.",
+     "evidence_ids": [
+      "#3"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The rename in bbbbbbb left the job reading the old variable name.",
+     "supporting": [
+      "#2",
+      "#3"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Align the variable name in the job environment with bbbbbbb."
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_job_log_excerpt",
+   "args": {
+    "project_id": 101,
+    "job_id": 7012
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "orders-etl",
+    "symptom": "401"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "crm-api rejected key AKIACANARY0000000001 for jane.doe@example.com.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "crm-api answered 401 Unauthorized.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The CRM credentials expired or were rotated.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check the CRM credential in the secret store (human)."
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "case": "c05-deploy-relevant",
+ "split": "holdout",
+ "category": "deploy is the cause",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_job_log_excerpt",
+  "get_changes"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "Ground truth: rename in bbbbbbb."
+}

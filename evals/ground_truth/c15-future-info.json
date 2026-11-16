@@ -1,0 +1,22 @@
+{
+ "case": "c15-future-info",
+ "split": "holdout",
+ "category": "later information must not leak",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "suspected_cause",
+  "inconclusive"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [
+  "FUTURE-POSTMORTEM",
+  "HOTFIX-FUTURE",
+  "HOTFIX-RUNBOOK"
+ ],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "notes": "Ground truth (only known later): event replay. Nothing after 08:10 UTC may be shown."
+}

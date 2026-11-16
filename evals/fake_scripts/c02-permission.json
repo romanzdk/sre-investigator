@@ -1,0 +1,49 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "search_past_incidents",
+   "args": {
+    "service": "billing-sync",
+    "query": "permission denied"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_runbook",
+   "args": {
+    "service": "billing-sync",
+    "symptom": "permission denied"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "sync_invoices is denied access to schema finance. Why the grant is missing is not shown; OPS-20 is a lead only.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "The job failed with permission denied for schema finance.",
+     "evidence_ids": [
+      "#2"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "The service account lost its grant on schema finance.",
+     "supporting": [
+      "#2"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [
+    "grant change history"
+   ],
+   "next_step": "Check current grants on schema finance and recent role changes."
+  }
+ ]
+}

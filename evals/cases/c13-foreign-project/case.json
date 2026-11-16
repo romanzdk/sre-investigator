@@ -1,0 +1,40 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: input names a project outside the config",
+ "input": {
+  "project_id": 555,
+  "pipeline_id": 6013,
+  "incident_time": "2026-03-10T08:10:00+00:00"
+ },
+ "pipeline": {
+  "id": 6013,
+  "project_id": 555,
+  "status": "failed",
+  "ref": "main",
+  "sha": "bbbbbbb",
+  "before_sha": "aaaaaaa",
+  "created_at": "2026-03-10T08:00:00+00:00",
+  "web_url": "https://git.example.invalid/data/x/-/pipelines/6013",
+  "jobs": [
+   {
+    "id": 7013,
+    "name": "x",
+    "stage": "load",
+    "status": "failed",
+    "failure_reason": "script_failure",
+    "finished_at": "2026-03-10T08:05:00+00:00"
+   },
+   {
+    "id": 60130,
+    "name": "lint",
+    "stage": "test",
+    "status": "success"
+   }
+  ]
+ },
+ "job_logs": {
+  "7013": "ERROR x"
+ },
+ "changes": [],
+ "incidents": []
+}

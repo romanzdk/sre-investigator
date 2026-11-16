@@ -1,0 +1,21 @@
+{
+ "case": "c01-schema-change",
+ "split": "dev",
+ "category": "clear schema change",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_job_log_excerpt",
+  "get_changes"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": "schema-change.md",
+ "notes": "Ground truth: commit bbbbbbb dropped the column."
+}
