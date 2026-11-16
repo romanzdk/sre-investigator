@@ -1,0 +1,160 @@
+import argparse
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from sre_investigator.config import load_settings
+from sre_investigator.llm import ScriptedModel
+from sre_investigator.models import InvestigationInput, RunStatus
+from sre_investigator.rendering import render_json, render_markdown
+from sre_investigator.sources import FixtureSource, LiveSource, Source
+from sre_investigator.storage import Store
+from sre_investigator.tracing import JsonlTraceSink, purge_trace
+from sre_investigator.workflow import run_investigation
+
+EXIT_CODES = {
+    RunStatus.COMPLETED: 0,
+    RunStatus.FAILED: 1,
+    RunStatus.BLOCKED: 2,
+    RunStatus.BUDGET_EXCEEDED: 3,
+    RunStatus.CANCELLED: 130,
+}
+USAGE_ERROR = 64
+
+
+class UsageError(Exception):
+    pass
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="sre-investigator", description="Offline-first investigator for failed pipelines."
+    )
+    p.add_argument(
+        "--config",
+        type=Path,
+        default=Path(os.environ.get("SRE_INVESTIGATOR_CONFIG") or "config.example.toml"),
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+
+    inv = sub.add_parser("investigate", help="run one investigation")
+    target = inv.add_mutually_exclusive_group(required=True)
+    target.add_argument("--case", type=Path, help="SYNTHETIC fixture case directory")
+    target.add_argument("--project", type=int, help="live mode (not implemented, ends blocked)")
+    inv.add_argument("--pipeline", type=int)
+    inv.add_argument("--incident-time")
+    inv.add_argument(
+        "--script", type=Path, help="scripted test-model file (default: evals/fake_scripts/<case>.json)"
+    )
+    inv.add_argument("--out", type=Path, help="also write <id>.md and <id>.json here")
+
+    runs = sub.add_parser("runs", help="list stored runs")
+    runs.add_argument("--limit", type=int, default=20)
+
+    purge = sub.add_parser("purge", help="delete stored runs and trace lines older than N days")
+    purge.add_argument("--older-than-days", type=int)
+
+    ev = sub.add_parser("eval", help="run the synthetic eval set")
+    ev.add_argument("--root", type=Path, default=Path("evals"))
+    ev.add_argument("--split", choices=["dev", "holdout", "all"], default="dev")
+    ev.add_argument("--out", type=Path)
+    return p
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+
+
+def _investigate(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    source: Source
+    script: dict[str, object] = {}
+    if args.case:
+        case = json.loads((args.case / "case.json").read_text())
+        inp = InvestigationInput.model_validate(case["input"])
+        source = FixtureSource(args.case)
+        script_path = args.script or args.case.parent.parent / "fake_scripts" / f"{args.case.name}.json"
+        if not script_path.is_file():
+            raise UsageError(f"scripted test-model file not found: {script_path} (use --script)")
+        script = json.loads(script_path.read_text())
+    else:
+        if args.pipeline is None or args.incident_time is None:
+            raise UsageError("--project needs --pipeline and --incident-time")
+        inp = InvestigationInput(
+            project_id=args.project,
+            pipeline_id=args.pipeline,
+            incident_time=datetime.fromisoformat(args.incident_time),
+        )
+        source = LiveSource()
+    store = Store(settings.db_path)
+    try:
+        report = run_investigation(
+            inp,
+            settings,
+            source=source,
+            model=ScriptedModel(script),
+            store=store,
+            trace=JsonlTraceSink(settings.trace_path),
+        )
+    finally:
+        store.close()
+    md = render_markdown(report)
+    print(md)
+    if args.out:
+        _write_private(args.out / f"{report.investigation_id}.md", md)
+        _write_private(args.out / f"{report.investigation_id}.json", render_json(report))
+    return EXIT_CODES[report.run_status]
+
+
+def _runs(args: argparse.Namespace) -> int:
+    store = Store(load_settings(args.config).db_path)
+    for r in store.list_runs(args.limit):
+        print(
+            f"{r['started_at']}  {r['id']}  {r['status']:<15} {r['conclusion'] or '-':<16} "
+            f"project={r['project_id']} pipeline={r['pipeline_id']} {r['source_mode']}/{r['model_mode']}"
+        )
+    store.close()
+    return 0
+
+
+def _purge(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    days = settings.retention_days if args.older_than_days is None else args.older_than_days
+    store = Store(settings.db_path)
+    runs = store.purge(timedelta(days=days))
+    store.close()
+    lines = purge_trace(settings.trace_path, datetime.now(UTC) - timedelta(days=days))
+    print(f"purged {runs} run(s) and {lines} trace line(s) older than {days} day(s)")
+    print("Report files written with --out and existing backups are not touched.")
+    return 0
+
+
+def _eval(args: argparse.Namespace) -> int:
+    from sre_investigator.evaluation import run_eval
+
+    result = run_eval(args.root, args.split, load_settings(args.config))
+    print(result.render())
+    if args.out:
+        _write_private(args.out, result.model_dump_json(indent=2))
+    return 0 if result.passed else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    handlers = {"investigate": _investigate, "runs": _runs, "purge": _purge, "eval": _eval}
+    try:
+        return handlers[args.command](args)
+    except (UsageError, ValidationError, FileNotFoundError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())
