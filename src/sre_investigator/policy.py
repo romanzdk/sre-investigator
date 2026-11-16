@@ -1,0 +1,87 @@
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from sre_investigator.config import BudgetLimits
+
+
+class BudgetExceeded(Exception):
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"budget exceeded: {kind}")
+        self.kind = kind
+
+
+class ToolDenied(Exception):
+    pass
+
+
+class Budget:
+    def __init__(self, limits: BudgetLimits, clock: Callable[[], float] = time.monotonic) -> None:
+        self.limits = limits
+        self._clock = clock
+        self._started = clock()
+        self.tool_calls = 0
+        self.model_calls = 0
+
+    def elapsed_s(self) -> float:
+        return self._clock() - self._started
+
+    def remaining_s(self) -> float:
+        return max(0.0, self.limits.wall_clock_s - self.elapsed_s())
+
+    def deadline_passed(self) -> bool:
+        return self.remaining_s() <= 0
+
+    def _check_clock(self) -> None:
+        if self.deadline_passed():
+            raise BudgetExceeded("wall_clock")
+
+    def reserve_tool(self) -> None:
+        self._check_clock()
+        if self.tool_calls >= self.limits.max_tool_calls:
+            raise BudgetExceeded("tool_calls")
+        self.tool_calls += 1
+
+    def reserve_model(self, *, for_synthesis: bool) -> None:
+        self._check_clock()
+        limit = self.limits.max_model_calls - (0 if for_synthesis else 1)
+        if self.model_calls >= limit:
+            raise BudgetExceeded("model_calls")
+        self.model_calls += 1
+
+    def can_plan(self) -> bool:
+        return not self.deadline_passed() and self.model_calls < self.limits.max_model_calls - 1
+
+    def timeout_for(self, per_call_s: float) -> float:
+        return min(per_call_s, self.remaining_s())
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "tool_calls_used": self.tool_calls,
+            "tool_calls_max": self.limits.max_tool_calls,
+            "model_calls_used": self.model_calls,
+            "model_calls_max": self.limits.max_model_calls,
+            "seconds_left": round(self.remaining_s(), 1),
+        }
+
+
+def run_with_timeout[T](fn: Callable[[], T], timeout_s: float) -> T:
+    """Stop waiting after timeout_s. The worker is a daemon thread, so a hung call cannot block exit."""
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    worker.join(max(timeout_s, 0.0))
+    if worker.is_alive():
+        raise TimeoutError(f"no answer within {timeout_s:.1f}s")
+    if "error" in box:
+        raise box["error"]
+    value: T = box["value"]
+    return value
