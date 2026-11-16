@@ -59,7 +59,8 @@ rules).
 
 ## Baseline
 
-`baseline_runbook` = first failed job → first error line → best runbook, with the same time limit. It is
+`baseline_runbook` = first failed job that finished before the incident → first error line of its
+time-cut log → best runbook dated before the incident day (the same time rules as the agent). It is
 deterministic, so on this tiny set it matches the agent path. Whether an agent loop adds value over it can
 only be judged with a real model in stage B.
 

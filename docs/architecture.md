@@ -27,8 +27,9 @@ CLI ──> InvestigationInput (validated)
 ## Pieces
 
 - **Scope** (`models.build_scope`) is built only from `config.example.toml`: project, its services, allowed
-  tools, and a time limit (`incident_time`). The time limit cuts: failed jobs that finished later, log
-  lines whose leading timestamp is later (no zone = UTC), changes and past incidents dated later or
+  tools, and a time limit (`incident_time`). The time limit cuts: failed jobs that finished later or have
+  no zoned finish time, log lines whose leading timestamp is later (no zone = UTC) plus the untimestamped
+  lines that follow them, changes and past incidents dated later or
   undated, and runbooks with no `updated` date or one on/after the incident day. Current content of a
   runbook or ticket is not versioned, so an edit without a new date is not caught. The model, the alert
   text, a URL in a log or a ticket comment cannot change the scope. The dispatcher also only accepts the investigated pipeline id.
@@ -52,11 +53,12 @@ CLI ──> InvestigationInput (validated)
 - **Report validation** (`workflow.finalize`): observations and supporting references that point to
   unknown, foreign or non-ok evidence are dropped with a note; unknown contradicting ids are dropped too,
   while non-ok contradicting ids are kept (conservative: they still block `supported_cause`).
-  "Primary" evidence is pipeline context, job logs and changes; runbooks and past incidents are leads.
-  `supported_cause` needs exactly one hypothesis backed by primary evidence with nothing against it;
-  otherwise it becomes `suspected_cause` (if some hypothesis has primary support) or `inconclusive`.
-  `suspected_cause` also needs primary support. All text goes through the sanitizer again, and the
-  Markdown renderer escapes model text so it cannot form links, images or tables.
+  Only job logs and changes can back a cause; pipeline context describes the symptom, and runbooks and
+  past incidents are leads. `supported_cause` needs exactly one hypothesis backed by job-log or change
+  evidence with nothing against it; otherwise it becomes `suspected_cause` (if some hypothesis has such
+  support) or `inconclusive`. `suspected_cause` also needs such support. All text goes through the sanitizer again, and the
+  Markdown renderer escapes model text, folds newlines and defangs bare URLs (`https[:]//`, `www[.]`) so
+  it cannot form links, images, tables or fake headings.
 - **Run status vs. conclusion** are separate: `completed | blocked | failed | budget_exceeded |
   cancelled` versus `supported_cause | suspected_cause | inconclusive | not_evaluated`.
 
@@ -69,7 +71,8 @@ values.
 |---|---|
 | `max_tool_calls` | reserved before each tool call; exceeded → `budget_exceeded` |
 | `max_model_calls` | the last call is reserved for synthesis; planning stops one call earlier |
-| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
+| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, and planning model calls
+and tool calls get timeouts that never reach into that reserve, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
 | `source_timeout_s`, `model_timeout_s` | the caller stops waiting; the worker thread is a daemon and its result is ignored |
 | `max_evidence_chars`, `max_context_chars` | evidence cut (after redaction) and model view size |
 | `max_output_tokens` | passed to the model; the scripted model ignores it |
