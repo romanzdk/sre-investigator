@@ -306,6 +306,7 @@ class Dispatcher:
             case GetPipelineContext(project_id=p, pipeline_id=pl):
                 data = src.pipeline(p, pl)
                 self._pipeline_shas = {str(x) for x in (data.get("sha"), data.get("before_sha")) if x}
+                bridges = [b for b in data.get("failed_bridges", []) if isinstance(b, dict)]
                 failed_now = [j for j in data.get("jobs", []) if j.get("status") == "failed"]
                 allowed = [j for j in failed_now if j.get("allow_failure")]
                 all_failed = [j for j in failed_now if not j.get("allow_failure")]
@@ -324,7 +325,12 @@ class Dispatcher:
                     "failed_jobs_total": len(failed),
                     "failed_jobs_after_incident_time": len(all_failed) - len(failed),
                     "failed_jobs_allowed_to_fail": len(allowed),
-                    "failed_downstream_pipelines": data.get("failed_bridges", []),
+                    "failed_downstream_pipelines": [
+                        bridge for bridge in bridges if not self._after_incident(bridge.get("finished_at"))
+                    ],
+                    "failed_downstream_after_incident_time": sum(
+                        self._after_incident(bridge.get("finished_at")) for bridge in bridges
+                    ),
                     "job_list_incomplete": bool(data.get("jobs_truncated")),
                 }
                 return Fetched(
@@ -358,14 +364,22 @@ class Dispatcher:
                     withheld_lines=cleaned.withheld_lines,
                 )
             case GetChanges(project_id=p, before=b, after=a):
-                changes = src.changes(p, b, a)
+                listed = src.changes(p, b, a)
+                list_cut = any(c.get("list_truncated") for c in listed)
+                changes = [c for c in listed if not c.get("list_truncated")]
                 kept = [c for c in changes if self._in_time(c.get("committed_at"))]
                 lines = [f"{c.get('sha')} {c.get('committed_at')} {c.get('title')}" for c in kept]
                 if len(kept) < len(changes):
                     lines.append(
                         f"[{len(changes) - len(kept)} change(s) undated or after incident time excluded]"
                     )
-                return Fetched("\n".join(lines) or "no changes in range", f"project/{p}/compare/{b}...{a}")
+                if list_cut:
+                    lines.append("[older commits not listed: the range is longer than the source returns]")
+                return Fetched(
+                    "\n".join(lines) or "no changes in range",
+                    f"project/{p}/compare/{b}...{a}",
+                    complete=not list_cut,
+                )
             case SearchPastIncidents(service=s, query=q):
                 words = {w for w in q.lower().split() if len(w) > 2}
                 hits = []

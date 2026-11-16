@@ -166,7 +166,7 @@ def test_long_runs_are_sanitized_quickly(chunk):
 def test_oversized_input_keeps_the_tail():
     cleaned = Sanitizer(KEY).clean("x" * 500_000 + "\nERROR glpat-CANARYaaaaBBBBccccDDDD1234")
     assert cleaned.cut
-    assert cleaned.text is not None and len(cleaned.text) <= 200_000
+    assert cleaned.text is not None and len(cleaned.text) <= 200_100
     assert cleaned.text.endswith("ERROR [REDACTED]")
 
 
@@ -191,3 +191,9 @@ def test_terminal_control_sequences_are_removed():
     )
     assert text is not None and "\x1b" not in text and "\x07" not in text and "\x9b" not in text
     assert "\tok" in text
+
+
+def test_oversized_input_keeps_head_and_tail():
+    cleaned = Sanitizer(KEY).clean("ERROR first failure\n" + "x" * 500_000 + "\n=== summary ===")
+    assert cleaned.cut and cleaned.text is not None and len(cleaned.text) <= 200_100
+    assert cleaned.text.startswith("ERROR first failure") and cleaned.text.endswith("=== summary ===")

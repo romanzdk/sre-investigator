@@ -152,12 +152,13 @@ class Sanitizer:
     def clean(self, text: str) -> Cleaned:
         """Redact secrets and pseudonymize ids. Lines with forbidden data are withheld, not the whole text.
 
-        Only the last MAX_INPUT_CHARS characters are kept, which also bounds the regex work.
+        Over MAX_INPUT_CHARS only the start and the end are kept, which also bounds the regex work.
         """
         try:
             cut = len(text) > MAX_INPUT_CHARS
             if cut:
-                text = text[-MAX_INPUT_CHARS:]
+                half = MAX_INPUT_CHARS // 2
+                text = text[:half] + "\n[... middle cut before sanitizing ...]\n" + text[-half:]
             text = strip_control(text)
             lines = text.split("\n")
             withheld = 0

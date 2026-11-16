@@ -338,3 +338,25 @@ def test_failed_jobs_are_shown_in_finish_order(write_case):
         "get_pipeline_context", {"project_id": 101, "pipeline_id": 5001}
     )
     assert [j["id"] for j in json.loads(ev.content)["failed_jobs"]] == [9001]
+
+
+def test_cut_commit_list_and_late_downstream_failures_are_reported(write_case):
+    import copy
+
+    from conftest import SYNTHETIC_CASE
+
+    pipeline = copy.deepcopy(SYNTHETIC_CASE["pipeline"])
+    pipeline["failed_bridges"] = [
+        {"name": "early", "downstream_pipeline_id": 1, "finished_at": "2026-03-10T08:06:00+00:00"},
+        {"name": "late", "downstream_pipeline_id": 2, "finished_at": "2026-03-10T09:00:00+00:00"},
+    ]
+    changes = [
+        {"sha": "bbbbbbb", "committed_at": "2026-03-10T07:50:00+00:00", "title": "x"},
+        {"list_truncated": True},
+    ]
+    d = make(write_case(pipeline=pipeline, changes=changes))
+    ctx = json.loads(d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001}).content)
+    assert [b["name"] for b in ctx["failed_downstream_pipelines"]] == ["early"]
+    assert ctx["failed_downstream_after_incident_time"] == 1
+    ev = d.call("get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"})
+    assert ev.truncated and "older commits not listed" in ev.content

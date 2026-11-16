@@ -144,6 +144,7 @@ class GitLabSource:
                 {
                     "name": b.get("name"),
                     "downstream_pipeline_id": (b.get("downstream_pipeline") or {}).get("id"),
+                    "finished_at": b.get("finished_at"),
                 }
                 for b in bridges
                 if b.get("status") == "failed"
@@ -197,13 +198,14 @@ class GitLabSource:
     def changes(self, project_id: int, before: str, after: str) -> list[dict[str, Any]]:
         if not before or set(before) == {"0"}:
             raise SourceUnavailable("changes: no previous commit for this pipeline")
-        commits, _ = self._pages(
+        commits, cut = self._pages(
             f"/projects/{project_id}/repository/commits", "changes", {"ref_name": f"{before}..{after}"}
         )
-        return [
+        items: list[dict[str, Any]] = [
             {"sha": c.get("id"), "title": c.get("title"), "committed_at": c.get("committed_date")}
             for c in commits
         ]
+        return [*items, {"list_truncated": True}] if cut else items
 
     def incidents(self, service: str) -> list[dict[str, Any]]:
         raise SourceUnsupported("past incidents (Jira) are not connected")

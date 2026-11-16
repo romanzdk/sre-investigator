@@ -17,7 +17,7 @@ real limits are enforced in code, outside the model.
 | Leaks via logs, traces, errors, reports | trace keys are an allowlist of scalars; errors are recorded by exception type only; report text sanitized again | `test_trace_accepts_only_metadata_keys`, `test_unexpected_error_is_saved_as_failed` |
 | Fake or unrelated evidence | ids are per-run; unknown / foreign / unavailable ids are dropped and the conclusion downgraded | `test_foreign_or_unknown_evidence_ids_are_dropped` |
 | Later information (postmortem, hotfix, newer runbook, later log lines) | jobs finished later or with no zoned finish time, later log lines and their untimestamped continuation lines, later or undated changes and incidents, runbooks with no date or dated on/after the incident day are excluded | eval `c15-future-info`, `test_items_after_incident_time_are_excluded`, `test_jobs_finished_after_incident_are_excluded`, `test_job_without_finish_time_is_excluded`, `test_log_lines_after_incident_are_cut`, `test_untimestamped_lines_after_a_late_line_are_cut`, `test_runbook_from_incident_day_is_excluded`, `test_undated_runbook_is_excluded` |
-| Regex denial of service (CPU-bound regex holds the GIL, so thread timeouts cannot stop it) | sanitizer keeps only the last 200 000 characters and all patterns use bounded repeats (private-key blocks are removed by a linear line scan, terminated or not) | `test_long_runs_are_sanitized_quickly`, `test_oversized_input_keeps_the_tail`, `test_unterminated_private_key_markers_are_fast` |
+| Regex denial of service (CPU-bound regex holds the GIL, so thread timeouts cannot stop it) | sanitizer keeps only the first and last 100 000 characters and all patterns use bounded repeats (private-key blocks are removed by a linear line scan, terminated or not) | `test_long_runs_are_sanitized_quickly`, `test_oversized_input_keeps_the_tail`, `test_unterminated_private_key_markers_are_fast` |
 | Model text reaching traces | an unknown tool name is recorded as `unknown`; invalid-argument messages name only known fields | `test_model_chosen_tool_name_is_not_recorded`, `test_extra_argument_names_are_not_echoed` |
 | Remote mutation | structural: the `Source` protocol has read methods only and the dispatcher has no write path | `test_source_is_never_asked_to_mutate` (a smoke check of which methods are touched) |
 | Hidden SDK telemetry | LangGraph pulls in `langsmith`; the graph runs inside `tracing_context(enabled=False)`, and worker threads copy that context, so `LANGSMITH_TRACING=true` in the shell has no effect. The image also sets both tracing env vars to `false` | `test_langsmith_tracing_stays_off_even_if_env_enables_it` |
@@ -41,7 +41,7 @@ real limits are enforced in code, outside the model.
   after a key name is redacted. Configured identifier patterns are case-sensitive as written.
 - Forbidden data (payment cards by Luhn check, configured `forbidden_patterns`) withholds the matching
   line, not the whole item. A long numeric id can be withheld by chance; that fails closed on purpose.
-  Only the last 200 000 characters of a source response are sanitized and kept.
+  Over 200 000 characters, only the start and end of a source response are sanitized and kept.
 - **Known deviation (stage C pilot):** the pilot used the owner's personal GitLab token (`api` scope,
   read *and* write) instead of a least-privilege `read_api` project token, by the owner's choice. The
   client cannot send anything but GET, but the identity itself could write; a bug elsewhere in the

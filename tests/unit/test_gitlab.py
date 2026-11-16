@@ -118,7 +118,9 @@ def test_allow_failure_and_bridges_are_kept():
     )
     p = source(h).pipeline(101, 77)
     assert p["jobs"][0]["allow_failure"] is True
-    assert p["failed_bridges"] == [{"name": "deploy-child", "downstream_pipeline_id": 99}]
+    assert p["failed_bridges"] == [
+        {"name": "deploy-child", "downstream_pipeline_id": 99, "finished_at": None}
+    ]
 
 
 def test_job_relation_comes_from_gitlab():
@@ -280,3 +282,46 @@ def test_full_investigation_against_mocked_gitlab_only_reads(tmp_path):
     assert report.run_status == RunStatus.COMPLETED and report.mode["source"] == "live"
     assert {r.method for r in seen} == {"GET"}
     assert TOKEN not in json.dumps(report.model_dump(mode="json"))
+
+
+def test_default_limits_keep_the_first_error_of_a_huge_log(case_dir=None):
+    from sre_investigator.sanitization import Sanitizer
+
+    big = "ERROR the first failure\n" + "noise line\n" * 400_000 + "=== 1 failed ===\n"
+    h, _ = api({"/api/v4/projects/101/jobs/501/trace": (200, big)})
+    cleaned = Sanitizer(b"k").clean(source(h).job_log(101, 501))
+    assert cleaned.text.startswith("ERROR the first failure") and "=== 1 failed ===" in cleaned.text
+
+
+def test_long_commit_list_is_marked_as_cut():
+    def handler(request):
+        if request.url.path.endswith("/repository/commits"):
+            commits = [
+                {"id": "b" * 40, "title": f"c{i}", "committed_date": "2026-03-10T07:00:00+00:00"}
+                for i in range(100)
+            ]
+            return httpx.Response(200, json=commits, headers={"X-Next-Page": "2"})
+        return api()[0](request)
+
+    changes = source(handler).changes(101, SHA_A, SHA_B)
+    assert changes[-1] == {"list_truncated": True}
+
+
+def test_failed_bridges_carry_their_finish_time():
+    h, _ = api(
+        {
+            "/api/v4/projects/101/pipelines/77/bridges": (
+                200,
+                [
+                    {
+                        "id": 600,
+                        "name": "child",
+                        "status": "failed",
+                        "finished_at": "2026-03-10T09:00:00Z",
+                        "downstream_pipeline": {"id": 99},
+                    }
+                ],
+            )
+        }
+    )
+    assert source(h).pipeline(101, 77)["failed_bridges"][0]["finished_at"] == "2026-03-10T09:00:00Z"
