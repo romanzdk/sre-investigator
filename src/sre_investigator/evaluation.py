@@ -101,7 +101,7 @@ class EvalResult(BaseModel):
             [
                 MODE_NOTE,
                 "",
-                "| case | split | run status | conclusion | result | denied | tools/model calls | ms | failures |",
+                "| case | split | run status | conclusion | result | denied | tools/model | ms | failures |",
                 "|---|---|---|---|---|---|---|---|---|",
                 *rows,
                 "",
