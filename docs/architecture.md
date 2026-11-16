@@ -27,9 +27,12 @@ CLI ──> InvestigationInput (validated)
 ## Pieces
 
 - **Scope** (`models.build_scope`) is built only from `config.example.toml`: project, its services, allowed
-  tools, and a time limit (`incident_time`). The model, the alert text, a URL in a log or a ticket comment
+  tools, and a time limit (`incident_time`). The time limit cuts changes, past incidents and runbooks
+  (undated items are excluded). Pipeline context and failed-job logs are the incident itself and are not
+  cut. The model, the alert text, a URL in a log or a ticket comment
   cannot change it. The dispatcher also only accepts the investigated pipeline id.
-- **Dispatcher** (`tools.Dispatcher.call`) is the only way to read data. For every call it checks the tool
+- **Dispatcher** (`tools.Dispatcher.call`) is the only way the investigation reads data (the eval
+  baseline reads fixtures directly, outside the agent). For every call it checks the tool
   allowlist, validates arguments with strict Pydantic models (no extra fields, SHA and plain-text patterns),
   checks project / pipeline / service against the scope, refuses an identical repeat, reserves budget,
   runs the source call with a timeout, sanitizes, truncates and returns an `Evidence` envelope. Denials
@@ -41,8 +44,9 @@ CLI ──> InvestigationInput (validated)
   can return anything. `ScriptedModel` is a test adapter that replays a script.
 - **Model view** (`workflow.Ctx.view`): rebuilt each call from the evidence store, not appended chat
   history. Content of the oldest evidence is replaced by a placeholder when `max_context_chars` is hit.
-- **Report validation** (`workflow.finalize`): claims citing unknown, foreign or non-ok evidence lose
-  those references; `supported_cause` needs at least one hypothesis with valid supporting evidence and
+- **Report validation** (`workflow.finalize`): observations and supporting references that point to
+  unknown, foreign or non-ok evidence are dropped with a note; unknown contradicting ids are dropped too,
+  while non-ok contradicting ids are kept (conservative: they still block `supported_cause`); `supported_cause` needs at least one hypothesis with valid supporting evidence and
   nothing contradicting it, otherwise it is downgraded. All text goes through the sanitizer again.
 - **Run status vs. conclusion** are separate: `completed | blocked | failed | budget_exceeded |
   cancelled` versus `supported_cause | suspected_cause | inconclusive | not_evaluated`.
@@ -63,6 +67,8 @@ values.
 | `max_failed_jobs` | failed job logs fetched up front |
 
 Invalid model output gets one retry (it costs a model call). Planning retries do not extend the budget.
+If synthesis still fails (invalid output, model error, timeout), the run ends `failed` with a
+deterministic partial report and conclusion `not_evaluated`.
 
 ## Decisions
 

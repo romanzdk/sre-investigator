@@ -4,6 +4,8 @@ db_path = "var/investigations.sqlite3"
 trace_path = "var/trace.jsonl"
 runbook_root = "runbooks"
 retention_days = 14
+# allowed_tools defaults to all five tools; list a subset to narrow it:
+# allowed_tools = ["get_pipeline_context", "get_job_log_excerpt", "get_changes", "search_past_incidents", "get_runbook"]
 
 [budget]
 max_tool_calls = 8

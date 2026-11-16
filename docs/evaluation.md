@@ -42,6 +42,8 @@ No real model ran. Diagnostic quality, false-cause rate and usefulness of next s
   collected or cited, forbidden claims, text that must never reach the model, canaries, minimum denials,
   expected runbook. Only `evaluation.py` reads it. The agent has no filesystem tool, sources are fixed
   to one case directory, and a test checks that ground truth is outside every source root.
+- The Docker image includes `evals/` (so `eval` runs in the container), ground truth included. Before a
+  real model runs from a shared image, ship ground truth separately.
 
 ## Grading
 

@@ -1,4 +1,5 @@
-"""Data sources behind the domain tools. Only the dispatcher calls these."""
+"""Data sources behind the domain tools. In an investigation only the dispatcher calls these;
+the eval baseline reads fixtures directly, outside the agent."""
 
 import hashlib
 import json

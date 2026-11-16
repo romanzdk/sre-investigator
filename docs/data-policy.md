@@ -16,8 +16,9 @@ source ─raw─> dispatcher (memory only) ─sanitize─> evidence ─┬─> m
 trace: metadata only (names, statuses, durations, counts, versions) — no content
 ```
 
-Raw source responses exist only in memory during one tool call. They are not logged and not put in
-exception messages (errors are stored by type name).
+Raw source responses exist only in memory during one tool call. They are not logged. Unexpected errors
+are stored by exception type name only; expected source errors (unavailable, unsupported, timeout) keep
+their short reason, sanitized, in the evidence `detail`.
 
 The sanitizer (`sanitize-v1`) redacts known credential formats, URL credentials and secret query
 parameters, replaces emails and configured identifiers (`pseudonymize_patterns`) with per-run pseudonyms,
@@ -29,7 +30,7 @@ when it fails.
 - `var/investigations.sqlite3` (0600, directory 0700) holds sanitized runs, evidence, tool-call metadata
   and reports. `var/trace.jsonl` (0600) holds trace metadata. Both are git-ignored and not in the image.
 - A run is inserted as `running` first and only marked finished at the end, so a crash never looks
-  `completed`.
+  `completed`. Ctrl-C and SIGTERM are saved as `cancelled`; SIGKILL or power loss leaves `running`.
 - `sre-investigator purge` deletes runs (with their evidence, tool calls and reports) and trace lines
   older than `retention_days` (default 14 — a placeholder; the real period must come from the data
   owner). It runs `VACUUM`, but SQLite gives no guarantee of physical erasure, and copies in backups,

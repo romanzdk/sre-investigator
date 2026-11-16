@@ -11,7 +11,8 @@ It is also a learning project for applied AI engineering: tool design, a bounded
 
 | What | State |
 |---|---|
-| Workflow, tools, scope/budget/sanitization policy, SQLite, tracing, CLI, Docker | implemented, checked by deterministic tests |
+| Workflow, tools, scope/budget/sanitization policy, SQLite, tracing, CLI | implemented, checked by deterministic tests |
+| Docker image | built and smoke-run by hand (`--network none`); no automated test |
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Model | **scripted test adapter** (`scripted-fake`), not AI. It replays a fixed script. |
 | Real LLM (OpenRouter) | not implemented — stage B, needs approval of provider, data flow and budget |
@@ -46,8 +47,9 @@ docker run --rm --network none sre-investigator:dev investigate --case evals/cas
 docker run --rm --network none sre-investigator:dev eval --split all
 ```
 
-Exit codes: `0` completed, `1` failed, `2` blocked, `3` budget exceeded, `130` cancelled,
-`64` usage error. A completed run can still conclude `inconclusive`.
+Exit codes for `investigate`: `0` completed, `1` failed, `2` blocked, `3` budget exceeded, `130`
+cancelled (Ctrl-C or SIGTERM), `64` usage error (bad flags, bad config or case file, unwritable `--out`).
+A completed run can still conclude `inconclusive`. `eval` exits `1` if any case fails.
 
 Configuration: `config.example.toml` (or `--config`, or `SRE_INVESTIGATOR_CONFIG`). Scope — which projects,
 services and tools an investigation may use — comes only from this file.
