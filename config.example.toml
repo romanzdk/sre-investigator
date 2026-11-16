@@ -1,0 +1,30 @@
+# SYNTHETIC example configuration for offline runs. Paths are relative to this file.
+# Scope (which projects/services an investigation may touch) comes only from here.
+db_path = "var/investigations.sqlite3"
+trace_path = "var/trace.jsonl"
+runbook_root = "runbooks"
+retention_days = 14
+
+[budget]
+max_tool_calls = 8
+max_model_calls = 6
+wall_clock_s = 120
+source_timeout_s = 10
+model_timeout_s = 60
+max_evidence_chars = 4000
+max_context_chars = 24000
+max_output_tokens = 2000
+max_failed_jobs = 3
+
+[projects.orders-etl]
+project_id = 101
+services = ["orders-etl"]
+
+[projects.billing-sync]
+project_id = 102
+services = ["billing-sync"]
+
+[pseudonymize_patterns]
+customer_id = "CUST-[0-9]{4,}"
+
+[forbidden_patterns]

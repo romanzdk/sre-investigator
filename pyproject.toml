@@ -1,16 +1,16 @@
 [project]
 name = "sre-investigator"
 version = "0.1.0"
-description = "Add your description here"
+description = "Offline-first investigator for failed data pipelines (learning project, stage A)."
 readme = "README.md"
-authors = [
-    { name = "Roman Zydyk" }
-]
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "langgraph>=1.2,<2",
     "pydantic>=2.14,<3",
 ]
+
+[project.scripts]
+sre-investigator = "sre_investigator.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
@@ -22,3 +22,23 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
