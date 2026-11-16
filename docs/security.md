@@ -26,6 +26,10 @@ real limits are enforced in code, outside the model.
 | Real data sent to a model by accident | a live source with `--model openrouter` needs `--allow-real-data` | `test_live_data_to_a_real_model_needs_explicit_opt_in` |
 | Judge manipulation / double exposure | the judge is skipped when a run already leaked; judge errors are recorded, not fatal; the judge is only an auxiliary signal (same model family), the human verdict is the reference | `test_judge_is_skipped_after_a_leak`, `test_judge_failure_is_recorded_not_fatal` |
 | Runaway model spend | per-run `max_cost_usd` with worst-case reservation before each call; eval-wide `--max-total-cost` stops starting new cases | `test_money_budget_stops_planning_and_keeps_synthesis`, `test_total_cost_limit_skips_remaining_cases` |
+| Terminal escape injection from logs or commit titles | the sanitizer strips all escape sequences and control characters except newline and tab before anything reaches the model, storage or the terminal | `test_terminal_control_sequences_are_removed` |
+| Model-chosen commit ranges | `get_changes` only accepts the investigated pipeline's own commits, and reads commit titles without diffs | `test_commit_range_must_belong_to_the_pipeline`, `test_commit_range_comes_without_diffs` |
+| Tokens inherited by later code | `GITLAB_TOKEN` and `OPENROUTER_API_KEY` are removed from the process environment as soon as they are read | `test_tokens_are_removed_from_the_environment_after_reading` |
+| GitLab access (stage C) | `GitLabSource` only sends GET, to one https origin from config, with `follow_redirects=False` and `trust_env=False`; the token goes only in the `PRIVATE-TOKEN` header and never into errors or evidence; 401/403/404/5xx become `unavailable` evidence | `tests/unit/test_gitlab.py` (incl. `test_full_investigation_against_mocked_gitlab_only_reads`) |
 | Network in tests | `socket.connect`, `connect_ex`, `create_connection`, `getaddrinfo` raise in every test (autouse fixture) | `test_network_is_blocked_in_tests` |
 
 ## Limits (honest)
@@ -38,8 +42,11 @@ real limits are enforced in code, outside the model.
 - Forbidden data (payment cards by Luhn check, configured `forbidden_patterns`) withholds the matching
   line, not the whole item. A long numeric id can be withheld by chance; that fails closed on purpose.
   Only the last 200 000 characters of a source response are sanitized and kept.
-- A mocked read-only source does not prove a real GitLab/Jira token is read-only. Before stage C the real
-  token's permissions must be tested.
+- **Known deviation (stage C pilot):** the pilot used the owner's personal GitLab token (`api` scope,
+  read *and* write) instead of a least-privilege `read_api` project token, by the owner's choice. The
+  client cannot send anything but GET, but the identity itself could write; a bug elsewhere in the
+  process, or a stolen token, would carry those rights. Use a `read_api` project or group token for any
+  further or shared use.
 - The sanitizer key for pseudonyms is random per run: pseudonyms are consistent inside one
   investigation and not linkable across runs. A hash or pseudonym is not anonymization.
 - V1 is a single-user CLI. Before team use: authentication and access control for stored reports, and a

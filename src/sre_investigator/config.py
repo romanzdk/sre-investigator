@@ -34,6 +34,12 @@ class BudgetLimits(Frozen):
     max_cost_usd: PositiveFloat = 1.0
 
 
+class GitLabConfig(Frozen):
+    base_url: str = Field(pattern=r"^https://[^/@\s]+/?$")
+    timeout_s: PositiveFloat = 20
+    max_log_bytes: PositiveInt = 2_000_000
+
+
 class ModelConfig(Frozen):
     name: str = "anthropic/claude-sonnet-5.5"
     reasoning_effort: str = "medium"
@@ -51,6 +57,7 @@ class Settings(Frozen):
     allowed_tools: tuple[str, ...] = ALL_TOOLS
     budget: BudgetLimits = BudgetLimits()
     model: ModelConfig = ModelConfig()
+    gitlab: GitLabConfig | None = None
     db_path: Path
     trace_path: Path
     runbook_root: Path

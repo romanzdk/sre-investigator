@@ -9,6 +9,8 @@ from typing import Any, Protocol
 
 from sre_investigator.config import InputError
 
+LOG_HEAD_CUT = "[... middle of the log not read: only its start and end were kept ...]"
+
 
 class SourceUnavailable(Exception):
     pass

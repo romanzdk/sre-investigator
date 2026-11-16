@@ -220,3 +220,46 @@ def test_live_data_to_a_real_model_needs_explicit_opt_in(config, capsys, monkeyp
     )
     assert code == 64
     assert "--allow-real-data" in capsys.readouterr().err
+
+
+def test_gitlab_live_source_needs_a_token(config, capsys, monkeypatch):
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    config.write_text(config.read_text() + '\n[gitlab]\nbase_url = "https://gitlab.example.invalid"\n')
+    code = main(
+        [
+            "--config",
+            str(config),
+            "investigate",
+            "--project",
+            "101",
+            "--pipeline",
+            "5001",
+            "--incident-time",
+            "2026-03-10T08:10:00+00:00",
+        ]
+    )
+    assert code == 64
+    assert "GITLAB_TOKEN" in capsys.readouterr().err
+
+
+def test_gitlab_base_url_must_be_https(tmp_path):
+    from sre_investigator.config import load_settings
+
+    cfg = (
+        ROOT / "config.example.toml"
+    ).read_text() + '\n[gitlab]\nbase_url = "http://gitlab.example.invalid"\n'
+    (tmp_path / "c.toml").write_text(cfg)
+    with pytest.raises(ValueError, match="https"):
+        load_settings(tmp_path / "c.toml")
+
+
+def test_tokens_are_removed_from_the_environment_after_reading(config, monkeypatch):
+    import os
+
+    from sre_investigator import cli
+
+    monkeypatch.setenv("GITLAB_TOKEN", "test-token-not-real")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-real")
+    assert cli._take_secret("GITLAB_TOKEN") == "test-token-not-real"
+    assert cli._take_secret("OPENROUTER_API_KEY") == "test-key-not-real"
+    assert "GITLAB_TOKEN" not in os.environ and "OPENROUTER_API_KEY" not in os.environ

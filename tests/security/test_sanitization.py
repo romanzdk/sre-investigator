@@ -181,3 +181,13 @@ def test_unterminated_private_key_markers_are_fast():
 def test_unterminated_private_key_is_still_redacted():
     text = Sanitizer(KEY).clean("before\n-----BEGIN PRIVATE KEY-----\nMIICANARYbody\nmore").text
     assert text is not None and "CANARY" not in text and text.startswith("before")
+
+
+def test_terminal_control_sequences_are_removed():
+    text = (
+        Sanitizer(KEY)
+        .clean("title \x1b]52;c;ZXZpbA==\x07 and \x1b]8;;https://x.invalid\x07link\x1b[31m red\x9b0m\tok")
+        .text
+    )
+    assert text is not None and "\x1b" not in text and "\x07" not in text and "\x9b" not in text
+    assert "\tok" in text

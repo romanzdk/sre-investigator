@@ -90,6 +90,15 @@ _PSEUDONYM_DOMAIN = "@pseudonym.invalid"
 _CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 
 
+_ESCAPE_SEQUENCE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]{0,2048}(?:\x07|\x1b\\)|[@-_])")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_control(text: str) -> str:
+    """Remove terminal escape sequences and control characters (keep newline and tab)."""
+    return _CONTROL.sub("", _ESCAPE_SEQUENCE.sub("", text))
+
+
 class PolicyError(Exception):
     pass
 
@@ -149,6 +158,7 @@ class Sanitizer:
             cut = len(text) > MAX_INPUT_CHARS
             if cut:
                 text = text[-MAX_INPUT_CHARS:]
+            text = strip_control(text)
             lines = text.split("\n")
             withheld = 0
             for i, line in enumerate(lines):

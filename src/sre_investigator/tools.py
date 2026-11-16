@@ -13,7 +13,7 @@ from sre_investigator.config import BudgetLimits
 from sre_investigator.models import Evidence, EvidenceStatus, FailedCheck, InvestigationScope
 from sre_investigator.policy import Budget, ToolDenied, run_with_timeout
 from sre_investigator.sanitization import POLICY_VERSION, Sanitizer, safe_reference_url
-from sre_investigator.sources import RunbookStore, Source, SourceUnavailable, SourceUnsupported
+from sre_investigator.sources import LOG_HEAD_CUT, RunbookStore, Source, SourceUnavailable, SourceUnsupported
 
 SHA = r"^[0-9a-f]{7,40}$"
 PLAIN_TEXT = r"^[\w .-]{1,100}$"
@@ -128,6 +128,18 @@ def finished_before(value: Any, until: datetime) -> bool:
     return t is not None and t <= until
 
 
+CUT_MARKER = "\n[... cut ...]\n"
+
+
+def keep_head_and_tail(text: str, limit: int) -> str:
+    """Logs carry the first error near the start and the summary at the end; keep both."""
+    if len(text) <= limit:
+        return text
+    room = max(0, limit - len(CUT_MARKER))
+    head = room // 2
+    return text[:head] + CUT_MARKER + text[len(text) - (room - head) :]
+
+
 def log_excerpt(log: str) -> tuple[str, bool]:
     lines = log.splitlines()
     keep: set[int] = set(range(max(0, len(lines) - LOG_TAIL_LINES), len(lines)))
@@ -166,6 +178,7 @@ class Dispatcher:
         self._now = now
         self._on_call = on_call
         self._seen: set[str] = set()
+        self._pipeline_shas: set[str] = set()
         self.evidence: dict[str, Evidence] = {}
         self.failed_checks: list[FailedCheck] = []
 
@@ -199,6 +212,13 @@ class Dispatcher:
             raise self._deny(tool, "pipeline is outside the investigation scope")
         if "service" in values and values["service"] not in self.scope.services:
             raise self._deny(tool, "service is outside the investigation scope")
+        if isinstance(parsed, GetChanges) and not all(
+            any(known.startswith(sha) for known in self._pipeline_shas)
+            for sha in (parsed.before, parsed.after)
+        ):
+            raise self._deny(
+                tool, "commit range must use the pipeline's own commits (read pipeline context first)"
+            )
         return parsed
 
     def call(self, tool: str, args: dict[str, Any]) -> Evidence:
@@ -246,7 +266,7 @@ class Dispatcher:
                 if withheld_lines:
                     detail = f"{withheld_lines} line(s) withheld by data policy"
                 if len(content) > self._limits.max_evidence_chars:
-                    content = content[: self._limits.max_evidence_chars - 15] + "\n[... cut ...]"
+                    content = keep_head_and_tail(content, self._limits.max_evidence_chars)
                     truncated = True
         if detail is not None:
             detail = self._sanitizer.clean(detail).text or "detail withheld"
@@ -285,8 +305,14 @@ class Dispatcher:
         match args:
             case GetPipelineContext(project_id=p, pipeline_id=pl):
                 data = src.pipeline(p, pl)
-                all_failed = [j for j in data.get("jobs", []) if j.get("status") == "failed"]
-                failed = [j for j in all_failed if not self._after_incident(j.get("finished_at"))]
+                self._pipeline_shas = {str(x) for x in (data.get("sha"), data.get("before_sha")) if x}
+                failed_now = [j for j in data.get("jobs", []) if j.get("status") == "failed"]
+                allowed = [j for j in failed_now if j.get("allow_failure")]
+                all_failed = [j for j in failed_now if not j.get("allow_failure")]
+                failed = sorted(
+                    (j for j in all_failed if not self._after_incident(j.get("finished_at"))),
+                    key=lambda j: (str(j.get("finished_at") or ""), j.get("id") or 0),
+                )
                 shown = failed[: self._limits.max_failed_jobs]
                 body = {
                     k: data.get(k) for k in ("id", "status", "ref", "sha", "before_sha", "created_at")
@@ -297,13 +323,16 @@ class Dispatcher:
                     ],
                     "failed_jobs_total": len(failed),
                     "failed_jobs_after_incident_time": len(all_failed) - len(failed),
+                    "failed_jobs_allowed_to_fail": len(allowed),
+                    "failed_downstream_pipelines": data.get("failed_bridges", []),
+                    "job_list_incomplete": bool(data.get("jobs_truncated")),
                 }
                 return Fetched(
                     json.dumps(body, indent=1),
                     f"project/{p}/pipelines/{pl}",
                     safe_reference_url(data["web_url"]) if data.get("web_url") else None,
                     _time(data.get("created_at")),
-                    complete=len(shown) == len(failed),
+                    complete=len(shown) == len(failed) and not data.get("jobs_truncated"),
                 )
             case GetJobLogExcerpt(project_id=p, job_id=j):
                 job = src.job(p, j)
@@ -324,7 +353,7 @@ class Dispatcher:
                     ref,
                     None,
                     _time(job.get("finished_at")),
-                    not (cut or cleaned.cut),
+                    not (cut or cleaned.cut or LOG_HEAD_CUT in raw),
                     redactions=cleaned.redactions,
                     withheld_lines=cleaned.withheld_lines,
                 )

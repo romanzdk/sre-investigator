@@ -30,6 +30,14 @@ reasoning_effort = "medium"
 price_in_per_mtok = 2.0
 price_out_per_mtok = 10.0
 
+# Stage C: a live, read-only GitLab source for `investigate --project ...`. Keep real hosts and project ids
+# in a config OUTSIDE the repo (e.g. ~/.config/sre-investigator/<name>.local.toml); the token comes only
+# from the GITLAB_TOKEN environment variable.
+# [gitlab]
+# base_url = "https://gitlab.example.invalid"
+# timeout_s = 20
+# max_log_bytes = 2000000
+
 [projects.orders-etl]
 project_id = 101
 services = ["orders-etl"]

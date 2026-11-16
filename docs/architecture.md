@@ -41,8 +41,20 @@ CLI ──> InvestigationInput (validated)
   are final and recorded; a tool name the model invented is recorded as `unknown`. Only expected source
   errors become `unavailable`/`unsupported`/`timeout` evidence; any other exception is a bug and fails
   the run.
-- **Sources** (`sources.py`): `FixtureSource` reads one synthetic case file. `LiveSource` raises
-  `SourceUnsupported`, which ends the run as `blocked`. There is no fake success.
+- **Sources** (`sources.py`, `gitlab.py`): `FixtureSource` reads one synthetic case file.
+  `GitLabSource` (stage C) reads a live GitLab when the config has a `[gitlab]` section: the pipeline,
+  all its jobs (paginated, at most 1000; a longer list is marked incomplete) and failed downstream
+  (bridge) pipelines; one job's trace (streamed; over `max_log_bytes` only its start and end are kept
+  and the cut is marked; terminal codes, section markers and progress-bar overwrites removed, CRLF
+  lines kept); and the commit list of a range (`repository/commits?ref_name=a..b`, titles only, no
+  diffs). For merge-request pipelines without a previous commit, the merge base is used. In the
+  pipeline context, jobs allowed to fail are counted separately and failed jobs are listed in finish
+  order, so the first failure is shown first. `get_changes` only accepts the pipeline's own `sha` and
+  `before_sha`. Past incidents are not connected
+  (`SourceUnsupported`). Without `[gitlab]`, `LiveSource` raises `SourceUnsupported`, which ends the
+  run as `blocked`. There is no fake success.
+- **Evidence size:** an excerpt over `max_evidence_chars` keeps its start and its end (first error and
+  the final summary) and drops the middle.
 - **Model** (`llm.Model`): two methods, `decide` and `synthesize`, returning raw dicts. The workflow
   validates them with `Decision` / `ReportDraft`. This mirrors real structured output, where the model
   can return anything. `ScriptedModel` is a test adapter that replays a script.

@@ -74,7 +74,8 @@ uv run sre-investigator eval --model openrouter --judge --baseline --max-total-c
 
 ```bash
 uv run sre-investigator investigate --case DIR [--model scripted|openrouter] [--out DIR]
-uv run sre-investigator investigate --project N --pipeline N --incident-time ISO   # live: ends blocked (exit 2)
+uv run sre-investigator --config LIVE.toml investigate --project N --pipeline N --incident-time ISO \
+    [--model openrouter --allow-real-data]       # live GitLab; GITLAB_TOKEN from the environment
 uv run sre-investigator runs                    # list stored runs
 uv run sre-investigator purge [--older-than-days N]
 uv run sre-investigator eval [--split dev|holdout|all] [--model openrouter] [--judge] [--baseline]
@@ -101,7 +102,8 @@ which projects, services and tools an investigation may use — comes only from 
 | Docker image | built and smoke-run offline in CI; never pushed |
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
-| Live GitLab / Jira | not implemented (stage C); live mode ends every run as `blocked` |
+| Live GitLab | read-only source implemented (stage C); piloted on 2 real failed pipelines of a private GitLab project |
+| Jira (past incidents) | not connected; the tool reports it as unsupported |
 | Diagnostic quality on real incidents | **not measured** |
 
 ## How it works

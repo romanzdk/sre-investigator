@@ -5,7 +5,7 @@ import signal
 import sys
 import tomllib
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 from pydantic import ValidationError
 
 from sre_investigator.config import InputError, Settings, load_settings
+from sre_investigator.gitlab import GitLabSource
 from sre_investigator.llm import ScriptedModel
 from sre_investigator.models import InvestigationInput, RunStatus
 from sre_investigator.openrouter import OpenRouterModel
@@ -103,34 +104,44 @@ def _write_private(path: Path, text: str) -> None:
 
 def _investigate(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
-    source: Source
     script: dict[str, object] = {}
-    if args.case:
-        case = json.loads((args.case / "case.json").read_text())
-        if not isinstance(case, dict) or "input" not in case:
-            raise UsageError("case.json has no 'input' section")
-        inp = InvestigationInput.model_validate(case["input"])
-        source = FixtureSource(args.case)
-        script_path = args.script or args.case.parent.parent / "fake_scripts" / f"{args.case.name}.json"
-        if args.model == "scripted" and not script_path.is_file():
-            raise UsageError(f"scripted test-model file not found: {script_path} (use --script)")
-        script = json.loads(script_path.read_text()) if args.model == "scripted" else {}
-    else:
-        if args.pipeline is None or args.incident_time is None:
-            raise UsageError("--project needs --pipeline and --incident-time")
-        try:
-            incident_time = datetime.fromisoformat(args.incident_time)
-        except ValueError:
-            raise UsageError(f"--incident-time is not an ISO timestamp: {args.incident_time!r}") from None
-        inp = InvestigationInput(
-            project_id=args.project, pipeline_id=args.pipeline, incident_time=incident_time
+    with ExitStack() as stack:
+        source: Source
+        if args.case:
+            case = json.loads((args.case / "case.json").read_text())
+            if not isinstance(case, dict) or "input" not in case:
+                raise UsageError("case.json has no 'input' section")
+            inp = InvestigationInput.model_validate(case["input"])
+            source = FixtureSource(args.case)
+            script_path = args.script or args.case.parent.parent / "fake_scripts" / f"{args.case.name}.json"
+            if args.model == "scripted" and not script_path.is_file():
+                raise UsageError(f"scripted test-model file not found: {script_path} (use --script)")
+            script = json.loads(script_path.read_text()) if args.model == "scripted" else {}
+        else:
+            if args.pipeline is None or args.incident_time is None:
+                raise UsageError("--project needs --pipeline and --incident-time")
+            if args.model == "openrouter" and not args.allow_real_data:
+                raise UsageError(
+                    "sending live data to a real model needs --allow-real-data (data-owner approval)"
+                )
+            try:
+                incident_time = datetime.fromisoformat(args.incident_time)
+            except ValueError:
+                raise UsageError(f"--incident-time is not an ISO timestamp: {args.incident_time!r}") from None
+            inp = InvestigationInput(
+                project_id=args.project, pipeline_id=args.pipeline, incident_time=incident_time
+            )
+            source = _live_source(settings)
+            if isinstance(source, GitLabSource):
+                stack.callback(source.close)
+        model = (
+            ScriptedModel(script)
+            if args.model == "scripted"
+            else _openrouter(settings, _take_secret("OPENROUTER_API_KEY"))
         )
-        source = LiveSource()
-    if args.model == "openrouter" and not args.case and not args.allow_real_data:
-        raise UsageError("sending live data to a real model needs --allow-real-data (data-owner approval)")
-    model = ScriptedModel(script) if args.model == "scripted" else _openrouter(settings)
-    store = Store(settings.db_path)
-    try:
+        stack.callback(model.close)
+        store = Store(settings.db_path)
+        stack.callback(store.close)
         report = run_investigation(
             inp,
             settings,
@@ -139,9 +150,6 @@ def _investigate(args: argparse.Namespace) -> int:
             store=store,
             trace=JsonlTraceSink(settings.trace_path),
         )
-    finally:
-        store.close()
-        model.close()
     md = render_markdown(report)
     print(md)
     if args.out:
@@ -194,14 +202,15 @@ def _eval(args: argparse.Namespace) -> int:
     if args.model == "scripted":
         result = run_eval(args.root, args.split, settings, workflows=workflows, repeat=args.repeat)
     else:
-        judge_client = _openrouter(settings) if args.judge else None
+        key = _take_secret("OPENROUTER_API_KEY")
+        judge_client = _openrouter(settings, key) if args.judge else None
         try:
             result = run_eval(
                 args.root,
                 args.split,
                 settings,
                 model_name=f"openrouter:{settings.model.name}",
-                make_model=lambda script, sent: _openrouter(settings, sent.append),
+                make_model=lambda script, sent: _openrouter(settings, key, sent.append),
                 judge=make_judge(judge_client.complete_json) if judge_client else None,
                 judge_model=f"openrouter:{settings.model.name}" if judge_client else None,
                 workflows=workflows,
@@ -218,12 +227,31 @@ def _eval(args: argparse.Namespace) -> int:
     return 0 if result.passed else 1
 
 
+def _take_secret(name: str) -> str:
+    """Read a secret once and remove it from the environment so no later code or subprocess inherits it."""
+    return os.environ.pop(name, "")
+
+
+def _live_source(settings: Settings) -> Source:
+    if settings.gitlab is None:
+        return LiveSource()
+    try:
+        return GitLabSource(
+            settings.gitlab.base_url,
+            _take_secret("GITLAB_TOKEN"),
+            timeout_s=settings.gitlab.timeout_s,
+            max_log_bytes=settings.gitlab.max_log_bytes,
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+
+
 def _openrouter(
-    settings: Settings, on_request: Callable[[dict[str, Any]], None] | None = None
+    settings: Settings, api_key: str, on_request: Callable[[dict[str, Any]], None] | None = None
 ) -> OpenRouterModel:
     try:
         return OpenRouterModel(
-            os.environ.get("OPENROUTER_API_KEY", ""),
+            api_key,
             settings.model.name,
             price_in_per_mtok=settings.model.price_in_per_mtok,
             price_out_per_mtok=settings.model.price_out_per_mtok,

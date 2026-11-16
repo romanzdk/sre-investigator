@@ -50,9 +50,22 @@ traces, reports or the repository. During evals every outbound request body is c
 and scanned for the case's canaries. The AI judge receives the expected cause (ground truth) and the
 report text; it never sees the agent's tools or sources.
 
-## Before any real data (stage C)
+## Stage C pilot (real data)
 
-Must be confirmed in writing first: the approved provider/endpoint (OpenRouter is the chosen provider),
+On 2026-11-16 the data owner approved sending **sanitized** GitLab data (pipeline status, failed-job log
+excerpts, commit titles) from one private GitLab project to OpenRouter (zero-data-retention routing) for
+a manual, single-user pilot. Rules that held during the pilot:
+
+- `investigate --model openrouter` on a live source needs `--allow-real-data`.
+- The live config (internal host, project ids) and all run data (SQLite, trace, report files) live
+  outside the repository, under `~/.config/sre-investigator/`, with 0700/0600 permissions.
+- Nothing from the pilot — reports, logs, hostnames, project names — is committed to this repository.
+- Internal host and service names that appear in CI logs are not pseudonymised; the approval covers
+  them. Configure `pseudonymize_patterns` if that is not acceptable.
+
+## Before wider use
+
+Must be confirmed in writing first, beyond the pilot approval: the approved provider/endpoint (OpenRouter is the chosen provider),
 the company account, data transfer rules, region, retention, sub-processors and use of data. An API key
 or a personal subscription does not by itself meet these conditions. A local model would only cover part
 of the data flow.

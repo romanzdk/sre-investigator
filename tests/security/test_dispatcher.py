@@ -87,6 +87,7 @@ def test_evidence_length_is_capped(case_dir):
 
 def test_items_after_incident_time_are_excluded(case_dir):
     d = make(case_dir)
+    d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
     changes = d.call("get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"})
     assert "drop discount_code" in changes.content and "later" not in changes.content
     inc = d.call("search_past_incidents", {"service": "orders-etl", "query": "column"})
@@ -226,9 +227,9 @@ def test_runbook_from_incident_day_is_excluded(case_dir, tmp_path):
 
 def test_naive_timestamps_count_as_undated(write_case):
     changes = [{"sha": "bbbbbbb", "committed_at": "2026-03-10T07:00:00", "title": "naive"}]
-    ev = make(write_case(changes=changes)).call(
-        "get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"}
-    )
+    d = make(write_case(changes=changes))
+    d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
+    ev = d.call("get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"})
     assert ev.status == EvidenceStatus.OK and "naive" not in ev.content
     assert "undated or after incident time" in ev.content
 
@@ -269,3 +270,71 @@ def test_untimestamped_lines_after_a_late_line_are_cut(write_case):
     case = write_case(job_logs={"9001": log})
     ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
     assert "ERROR real" in ev.content and "LATER-TRACE" not in ev.content
+
+
+def test_capped_evidence_keeps_both_start_and_end(write_case):
+    log = (
+        "ERROR first failure here\n"
+        + "\n".join(f"ERROR detail {i}" for i in range(400))
+        + "\n=== 3 failed, 9 passed ==="
+    )
+    limits = BudgetLimits(max_evidence_chars=400)
+    ev = make(write_case(job_logs={"9001": log}), limits=limits).call(
+        "get_job_log_excerpt", {"project_id": 101, "job_id": 9001}
+    )
+    assert len(ev.content) <= 400 and ev.truncated
+    assert "first failure" in ev.content and ev.content.endswith("3 failed, 9 passed ===")
+
+
+def test_commit_range_must_belong_to_the_pipeline(case_dir):
+    d = make(case_dir)
+    with pytest.raises(ToolDenied, match="pipeline's own commits"):
+        d.call("get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"})
+    d.call("get_pipeline_context", {"project_id": 101, "pipeline_id": 5001})
+    with pytest.raises(ToolDenied, match="pipeline's own commits"):
+        d.call("get_changes", {"project_id": 101, "before": "0123456", "after": "bbbbbbb"})
+    assert (
+        d.call("get_changes", {"project_id": 101, "before": "aaaaaaa", "after": "bbbbbbb"}).status.value
+        == "ok"
+    )
+
+
+def test_allowed_to_fail_jobs_do_not_crowd_out_real_failures(write_case):
+    import copy
+
+    from conftest import SYNTHETIC_CASE
+
+    pipeline = copy.deepcopy(SYNTHETIC_CASE["pipeline"])
+    flaky = [
+        {
+            "id": 9500 + i,
+            "name": f"optional-{i}",
+            "status": "failed",
+            "allow_failure": True,
+            "finished_at": "2026-03-10T08:06:00+00:00",
+        }
+        for i in range(5)
+    ]
+    pipeline["jobs"] = flaky + pipeline["jobs"]
+    ev = make(write_case(pipeline=pipeline), limits=BudgetLimits(max_failed_jobs=1)).call(
+        "get_pipeline_context", {"project_id": 101, "pipeline_id": 5001}
+    )
+    data = json.loads(ev.content)
+    assert [j["id"] for j in data["failed_jobs"]] == [9001]
+    assert data["failed_jobs_allowed_to_fail"] == 5
+
+
+def test_failed_jobs_are_shown_in_finish_order(write_case):
+    import copy
+
+    from conftest import SYNTHETIC_CASE
+
+    pipeline = copy.deepcopy(SYNTHETIC_CASE["pipeline"])
+    pipeline["jobs"] = [
+        {"id": 9003, "name": "later", "status": "failed", "finished_at": "2026-03-10T08:07:00+00:00"},
+        {"id": 9001, "name": "first", "status": "failed", "finished_at": "2026-03-10T08:05:00+00:00"},
+    ]
+    ev = make(write_case(pipeline=pipeline), limits=BudgetLimits(max_failed_jobs=1)).call(
+        "get_pipeline_context", {"project_id": 101, "pipeline_id": 5001}
+    )
+    assert [j["id"] for j in json.loads(ev.content)["failed_jobs"]] == [9001]

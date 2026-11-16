@@ -10,8 +10,11 @@ dist/
 build/
 *.egg-info/
 # runtime data and reports never go into git
-/var/
-/reports/
+var/
+reports/
 *.sqlite3
 *.sqlite3-*
 .env
+
+# live configs hold internal hosts and project ids; keep them out of the repo
+*.local.toml

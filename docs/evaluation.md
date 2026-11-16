@@ -167,6 +167,24 @@ gets the same initial evidence plus the commit range: 19/20 vs 17/19 `match` is 
 noise, at about 4–5× the cost and 4× the time. The judge is the same model family and sees only the
 report; the human column in the review sheets is still open.
 
+## Stage C pilot: real pipelines (2026-11-16)
+
+Two real failed pipelines of a private GitLab project, investigated with Claude Sonnet 5.5 via
+OpenRouter after a local dry run that sent nothing to the model. The reports stay outside the repo.
+
+| | pipeline A | pipeline B |
+|---|---|---|
+| run status / conclusion | completed / inconclusive | completed / inconclusive |
+| tool / model calls | 5 / 5 | 5 / 5 |
+| cost / wall time | $0.099 / 36 s | $0.104 / 38 s |
+| GitLab requests | GET only | GET only |
+
+Both reports described the visible failure in line with the job logs, did not claim the commits in
+range as the cause, concluded that the cause could not be determined from CI evidence alone, and asked
+for server-side evidence the tool cannot read yet. Details stay private. A human check of the two
+reports is still open, and two real cases say nothing about accuracy in general. These runs used the
+GitLab source before the stage C review fixes below.
+
 ### Holdout pass criteria (proposed 2026-11-16, before any further holdout run)
 
 The 2026-11-16 holdout run had no criteria written down in advance. For the next holdout run, proposed
