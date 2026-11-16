@@ -17,13 +17,13 @@ trace: metadata only (names, statuses, durations, counts, versions) — no conte
 ```
 
 Raw source responses exist only in memory during one tool call. They are not logged. Unexpected errors
-are stored by exception type name only; expected source errors (unavailable, unsupported, timeout) keep
+are stored by exception type name and code location only; expected source errors (unavailable, unsupported, timeout) keep
 their short reason, sanitized, in the evidence `detail`.
 
-The sanitizer (`sanitize-v1`) redacts known credential formats, URL credentials and secret query
+The sanitizer (`sanitize-v2`) redacts known credential formats, URL credentials and secret query
 parameters, replaces emails and configured identifiers (`pseudonymize_patterns`) with per-run pseudonyms,
-and withholds the whole content when it finds forbidden data (payment cards, `forbidden_patterns`) or
-when it fails.
+withholds each line that holds forbidden data (payment cards, `forbidden_patterns`), and withholds the
+whole content if the sanitizer itself fails.
 
 ## Storage and retention
 
@@ -33,7 +33,8 @@ when it fails.
   `completed`. Ctrl-C and SIGTERM are saved as `cancelled`; SIGKILL or power loss leaves `running`.
 - `sre-investigator purge` deletes runs (with their evidence, tool calls and reports) and trace lines
   older than `retention_days` (default 14 — a placeholder; the real period must come from the data
-  owner). It runs `VACUUM`, but SQLite gives no guarantee of physical erasure, and copies in backups,
+  owner). The database runs with `secure_delete` on and purge then runs `VACUUM` (reported if it fails
+  because the database is busy or the disk is full), but SQLite gives no guarantee of physical erasure, and copies in backups,
   exported `--out` reports or disk snapshots are not touched.
 - SQLite has no encryption or access control. Protect the disk (full-disk encryption) and backups.
 

@@ -27,27 +27,36 @@ CLI ──> InvestigationInput (validated)
 ## Pieces
 
 - **Scope** (`models.build_scope`) is built only from `config.example.toml`: project, its services, allowed
-  tools, and a time limit (`incident_time`). The time limit cuts changes, past incidents and runbooks
-  (undated items are excluded). Pipeline context and failed-job logs are the incident itself and are not
-  cut. The model, the alert text, a URL in a log or a ticket comment
-  cannot change it. The dispatcher also only accepts the investigated pipeline id.
+  tools, and a time limit (`incident_time`). The time limit cuts: failed jobs that finished later, log
+  lines whose leading timestamp is later (no zone = UTC), changes and past incidents dated later or
+  undated, and runbooks with no `updated` date or one on/after the incident day. Current content of a
+  runbook or ticket is not versioned, so an edit without a new date is not caught. The model, the alert
+  text, a URL in a log or a ticket comment cannot change the scope. The dispatcher also only accepts the investigated pipeline id.
 - **Dispatcher** (`tools.Dispatcher.call`) is the only way the investigation reads data (the eval
   baseline reads fixtures directly, outside the agent). For every call it checks the tool
   allowlist, validates arguments with strict Pydantic models (no extra fields, SHA and plain-text patterns),
   checks project / pipeline / service against the scope, refuses an identical repeat, reserves budget,
   runs the source call with a timeout, sanitizes, truncates and returns an `Evidence` envelope. Denials
-  are final and recorded.
+  are final and recorded; a tool name the model invented is recorded as `unknown`. Only expected source
+  errors become `unavailable`/`unsupported`/`timeout` evidence; any other exception is a bug and fails
+  the run.
 - **Sources** (`sources.py`): `FixtureSource` reads one synthetic case file. `LiveSource` raises
   `SourceUnsupported`, which ends the run as `blocked`. There is no fake success.
 - **Model** (`llm.Model`): two methods, `decide` and `synthesize`, returning raw dicts. The workflow
   validates them with `Decision` / `ReportDraft`. This mirrors real structured output, where the model
   can return anything. `ScriptedModel` is a test adapter that replays a script.
 - **Model view** (`workflow.Ctx.view`): rebuilt each call from the evidence store, not appended chat
-  history. Content of the oldest evidence is replaced by a placeholder when `max_context_chars` is hit.
+  history. When `max_context_chars` is hit, content is replaced by a placeholder starting with the
+  largest follow-up items (runbooks, incidents, changes); the initial pipeline context and failed-job
+  logs go last. After invalid output, the retry view carries the validation errors (field paths only).
 - **Report validation** (`workflow.finalize`): observations and supporting references that point to
   unknown, foreign or non-ok evidence are dropped with a note; unknown contradicting ids are dropped too,
-  while non-ok contradicting ids are kept (conservative: they still block `supported_cause`); `supported_cause` needs at least one hypothesis with valid supporting evidence and
-  nothing contradicting it, otherwise it is downgraded. All text goes through the sanitizer again.
+  while non-ok contradicting ids are kept (conservative: they still block `supported_cause`).
+  "Primary" evidence is pipeline context, job logs and changes; runbooks and past incidents are leads.
+  `supported_cause` needs exactly one hypothesis backed by primary evidence with nothing against it;
+  otherwise it becomes `suspected_cause` (if some hypothesis has primary support) or `inconclusive`.
+  `suspected_cause` also needs primary support. All text goes through the sanitizer again, and the
+  Markdown renderer escapes model text so it cannot form links, images or tables.
 - **Run status vs. conclusion** are separate: `completed | blocked | failed | budget_exceeded |
   cancelled` versus `supported_cause | suspected_cause | inconclusive | not_evaluated`.
 
@@ -60,15 +69,19 @@ values.
 |---|---|
 | `max_tool_calls` | reserved before each tool call; exceeded → `budget_exceeded` |
 | `max_model_calls` | the last call is reserved for synthesis; planning stops one call earlier |
-| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left; when passed, no synthesis call, deterministic partial report |
+| `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
 | `source_timeout_s`, `model_timeout_s` | the caller stops waiting; the worker thread is a daemon and its result is ignored |
 | `max_evidence_chars`, `max_context_chars` | evidence cut (after redaction) and model view size |
 | `max_output_tokens` | passed to the model; the scripted model ignores it |
 | `max_failed_jobs` | failed job logs fetched up front |
 
 Invalid model output gets one retry (it costs a model call). Planning retries do not extend the budget.
-If synthesis still fails (invalid output, model error, timeout), the run ends `failed` with a
-deterministic partial report and conclusion `not_evaluated`.
+If synthesis still fails (invalid output, model error, timeout before the deadline), the run ends
+`failed` with a deterministic partial report and conclusion `not_evaluated`. The LangGraph step limit is
+derived from the budget, so a long loop of denied calls ends in `budget_exceeded`, not a crash. An
+unexpected error ends `failed`; the report keeps the progress made so far and names only the exception
+type and code location (no message, which could hold data). Token use is counted only for calls that
+returned.
 
 ## Decisions
 

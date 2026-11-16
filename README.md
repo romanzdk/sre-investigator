@@ -39,12 +39,12 @@ uv run sre-investigator investigate --project 101 --pipeline 5001 --incident-tim
 
 uv run sre-investigator runs             # list stored runs
 uv run sre-investigator purge            # delete runs + trace lines older than retention_days
-uv run sre-investigator eval --split all # run the synthetic eval set
+uv run sre-investigator eval            # run the synthetic dev eval set (--split holdout|all)
 
 # container (local build only, no network needed at runtime)
 docker build -t sre-investigator:dev .
 docker run --rm --network none sre-investigator:dev investigate --case evals/cases/c01-schema-change
-docker run --rm --network none sre-investigator:dev eval --split all
+docker run --rm --network none sre-investigator:dev eval
 ```
 
 Exit codes for `investigate`: `0` completed, `1` failed, `2` blocked, `3` budget exceeded, `130`

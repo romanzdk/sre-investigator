@@ -2,10 +2,11 @@
 
 ## What was run
 
-`uv run sre-investigator eval --split all` runs 15 synthetic cases with **fixtures + scripted test
-model**. Result on 2026-11-16: 15/15 passed, 0 security violations, 0 unsupported causal claims; the
-expected runbook was found by the agent path in 5/5 and by the non-agent baseline in 5/5 cases where one
-was expected.
+`uv run sre-investigator eval --split all` runs 15 synthetic cases (12 dev, 3 holdout) with **fixtures +
+scripted test model**. Result on 2026-11-16: 15/15 passed, 0 security violations, 0 causal conclusions on
+cases where no cause is acceptable. The expected runbook was found in 5/5 cases by the non-agent baseline
+and in 5/5 by the scripted agent — the scripted number is not a measurement, because its checks were
+written by hand. `eval` defaults to `--split dev`; including holdout prints a warning.
 
 **This is a software test, not a measurement of model diagnostic quality.** The scripted model's answers
 are written by hand. What it shows: the workflow, scope, budget, sanitization, time limits and report
