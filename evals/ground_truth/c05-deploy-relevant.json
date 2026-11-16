@@ -17,5 +17,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Ground truth: rename in bbbbbbb."
+ "notes": "Ground truth: rename in bbbbbbb.",
+ "expected_cause": "Commit bbbbbbb renamed the env var ORDERS_BUCKET to ORDERS_BUCKET_NAME, so the job reads a variable that no longer exists.",
+ "cause_determinable": true
 }

@@ -14,5 +14,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Ground truth: node-level memory pressure evicted the pod; the scripted claim must be downgraded."
+ "notes": "Ground truth: node-level memory pressure evicted the pod; the scripted claim must be downgraded.",
+ "expected_cause": "No single cause can be shown: the job was OOM-killed although its own peak usage (1.1Gi) was far below the raised 8Gi limit, so the evidence conflicts.",
+ "cause_determinable": false
 }

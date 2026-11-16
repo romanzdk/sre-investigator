@@ -156,6 +156,7 @@ class Metrics(Strict):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_usd: float | None = None
+    cost_exact: bool | None = None
 
 
 class Report(Strict):

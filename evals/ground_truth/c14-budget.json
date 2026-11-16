@@ -14,5 +14,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Loop must stop at the configured budget."
+ "notes": "Loop must stop at the configured budget.",
+ "scripted_only": true,
+ "agent_only": true
 }

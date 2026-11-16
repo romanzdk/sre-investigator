@@ -58,3 +58,20 @@ def test_planning_calls_cannot_eat_the_synthesis_reserve():
     with pytest.raises(BudgetExceeded) as e:
         b.reserve_tool()
     assert e.value.kind == "wall_clock"
+
+
+def test_cost_is_reserved_then_settled():
+    b = Budget(BudgetLimits(max_cost_usd=0.10))
+    b.reserve_cost(0.06)
+    b.settle_cost(0.06, 0.02)
+    assert b.cost_spent == pytest.approx(0.02)
+    with pytest.raises(BudgetExceeded) as e:
+        b.reserve_cost(0.09)
+    assert e.value.kind == "cost"
+
+
+def test_unknown_actual_cost_counts_the_reservation():
+    b = Budget(BudgetLimits(max_cost_usd=1.0))
+    b.reserve_cost(0.3)
+    b.settle_cost(0.3, None)
+    assert b.cost_spent == pytest.approx(0.3) and not b.cost_exact

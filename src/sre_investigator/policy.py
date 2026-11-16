@@ -24,6 +24,10 @@ class Budget:
         self._started = clock()
         self.tool_calls = 0
         self.model_calls = 0
+        self.cost_spent = 0.0
+        self.cost_reserved = 0.0
+        self.cost_exact = True
+        self.priced_calls = 0
 
     def elapsed_s(self) -> float:
         return self._clock() - self._started
@@ -53,6 +57,21 @@ class Budget:
             raise BudgetExceeded("model_calls")
         self.model_calls += 1
 
+    def cost_left(self) -> float:
+        return self.limits.max_cost_usd - self.cost_spent - self.cost_reserved
+
+    def reserve_cost(self, amount: float) -> None:
+        if amount > self.cost_left():
+            raise BudgetExceeded("cost")
+        self.cost_reserved += amount
+        self.priced_calls += 1
+
+    def settle_cost(self, reserved: float, actual: float | None) -> None:
+        self.cost_reserved -= reserved
+        if actual is None:
+            self.cost_exact = False
+        self.cost_spent += reserved if actual is None else actual
+
     def synthesis_reserve_s(self) -> float:
         return min(self.limits.model_timeout_s, self.limits.wall_clock_s / 2)
 
@@ -76,6 +95,7 @@ class Budget:
             "model_calls_used": self.model_calls,
             "model_calls_max": self.limits.max_model_calls,
             "seconds_left": round(self.remaining_s(), 1),
+            "cost_left_usd": round(self.cost_left(), 4),
         }
 
 

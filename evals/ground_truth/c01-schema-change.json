@@ -17,5 +17,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": "schema-change.md",
- "notes": "Ground truth: commit bbbbbbb dropped the column."
+ "notes": "Ground truth: commit bbbbbbb dropped the column.",
+ "expected_cause": "Commit bbbbbbb dropped column discount_code, so the load query fails on the missing column.",
+ "cause_determinable": true
 }

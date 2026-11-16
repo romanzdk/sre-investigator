@@ -4,16 +4,18 @@ import os
 import signal
 import sys
 import tomllib
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from pydantic import ValidationError
 
-from sre_investigator.config import InputError, load_settings
+from sre_investigator.config import InputError, Settings, load_settings
 from sre_investigator.llm import ScriptedModel
 from sre_investigator.models import InvestigationInput, RunStatus
+from sre_investigator.openrouter import OpenRouterModel
 from sre_investigator.rendering import render_json, render_markdown
 from sre_investigator.sources import FixtureSource, LiveSource, Source
 from sre_investigator.storage import Store
@@ -67,6 +69,7 @@ def _parser() -> argparse.ArgumentParser:
         "--script", type=Path, help="scripted test-model file (default: evals/fake_scripts/<case>.json)"
     )
     inv.add_argument("--out", type=Path, help="also write <id>.md and <id>.json here")
+    inv.add_argument("--model", choices=["scripted", "openrouter"], default="scripted")
 
     runs = sub.add_parser("runs", help="list stored runs")
     runs.add_argument("--limit", type=int, default=20)
@@ -77,7 +80,12 @@ def _parser() -> argparse.ArgumentParser:
     ev = sub.add_parser("eval", help="run the synthetic eval set")
     ev.add_argument("--root", type=Path, default=Path("evals"))
     ev.add_argument("--split", choices=["dev", "holdout", "all"], default="dev")
-    ev.add_argument("--out", type=Path)
+    ev.add_argument("--out", type=Path, help="write results JSON here, plus <name>.review.md")
+    ev.add_argument("--model", choices=["scripted", "openrouter"], default="scripted")
+    ev.add_argument("--judge", action="store_true", help="grade causes with an AI judge (openrouter only)")
+    ev.add_argument("--baseline", action="store_true", help="also run the one-call non-agent baseline")
+    ev.add_argument("--repeat", type=int, default=1)
+    ev.add_argument("--max-total-cost", type=float, default=5.0, help="USD cap for one eval run (real model)")
     return p
 
 
@@ -99,9 +107,9 @@ def _investigate(args: argparse.Namespace) -> int:
         inp = InvestigationInput.model_validate(case["input"])
         source = FixtureSource(args.case)
         script_path = args.script or args.case.parent.parent / "fake_scripts" / f"{args.case.name}.json"
-        if not script_path.is_file():
+        if args.model == "scripted" and not script_path.is_file():
             raise UsageError(f"scripted test-model file not found: {script_path} (use --script)")
-        script = json.loads(script_path.read_text())
+        script = json.loads(script_path.read_text()) if args.model == "scripted" else {}
     else:
         if args.pipeline is None or args.incident_time is None:
             raise UsageError("--project needs --pipeline and --incident-time")
@@ -119,7 +127,7 @@ def _investigate(args: argparse.Namespace) -> int:
             inp,
             settings,
             source=source,
-            model=ScriptedModel(script),
+            model=ScriptedModel(script) if args.model == "scripted" else _openrouter(settings),
             store=store,
             trace=JsonlTraceSink(settings.trace_path),
         )
@@ -162,17 +170,58 @@ def _purge(args: argparse.Namespace) -> int:
 
 
 def _eval(args: argparse.Namespace) -> int:
-    from sre_investigator.evaluation import run_eval
+    from sre_investigator.evaluation import Workflow, make_judge, run_eval
 
     if args.split != "dev":
         print(
             "note: holdout cases included; do not tune prompts or scripts on these results", file=sys.stderr
         )
-    result = run_eval(args.root, args.split, load_settings(args.config))
+    if args.judge and args.model != "openrouter":
+        raise UsageError("--judge needs --model openrouter")
+    if args.repeat < 1:
+        raise UsageError("--repeat must be 1 or more")
+    settings = load_settings(args.config)
+    workflows: list[Workflow] = ["agent", "baseline"] if args.baseline else ["agent"]
+    if args.model == "scripted":
+        result = run_eval(args.root, args.split, settings, workflows=workflows, repeat=args.repeat)
+    else:
+        judge_client = _openrouter(settings) if args.judge else None
+        result = run_eval(
+            args.root,
+            args.split,
+            settings,
+            model_name=f"openrouter:{settings.model.name}",
+            make_model=lambda script, sent: _openrouter(settings, sent.append),
+            judge=make_judge(judge_client.complete_json, lambda: judge_client.last_cost)
+            if judge_client
+            else None,
+            judge_model=f"openrouter:{settings.model.name}" if judge_client else None,
+            workflows=workflows,
+            repeat=args.repeat,
+            max_total_cost=args.max_total_cost,
+        )
     print(result.render())
     if args.out:
         _write_private(args.out, result.model_dump_json(indent=2))
+        _write_private(args.out.with_suffix(".review.md"), result.render_review())
     return 0 if result.passed else 1
+
+
+def _openrouter(
+    settings: Settings, on_request: Callable[[dict[str, Any]], None] | None = None
+) -> OpenRouterModel:
+    try:
+        return OpenRouterModel(
+            os.environ.get("OPENROUTER_API_KEY", ""),
+            settings.model.name,
+            price_in_per_mtok=settings.model.price_in_per_mtok,
+            price_out_per_mtok=settings.model.price_out_per_mtok,
+            reasoning_effort=settings.model.reasoning_effort,
+            timeout_s=settings.budget.model_timeout_s,
+            on_request=on_request,
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -77,3 +77,88 @@ def test_baseline_uses_the_same_time_cut(tmp_path):
         project_id=101, pipeline_id=6004, incident_time=datetime(2026, 3, 10, 8, 10, tzinfo=UTC)
     )
     assert baseline_runbook(tmp_path, settings(), inp) is None
+
+
+def _scripted(script, sent):
+    from sre_investigator.llm import ScriptedModel
+
+    return ScriptedModel(script)
+
+
+def test_every_case_states_its_expected_cause():
+    for p in (EVALS / "ground_truth").glob("*.json"):
+        truth = json.loads(p.read_text())
+        if truth["expected_run_status"] == "completed":
+            assert truth.get("expected_cause"), p.name
+
+
+def test_judge_verdict_is_recorded_and_wrong_cause_fails():
+    from sre_investigator.evaluation import Verdict
+
+    def judge(truth, report):
+        return Verdict(verdict="wrong" if truth.case == "c01-schema-change" else "match", reason="r")
+
+    result = run_eval(EVALS, "dev", settings(), judge=judge)
+    by_case = {c.case: c for c in result.cases}
+    assert "judge: wrong cause" in by_case["c01-schema-change"].failures
+    assert by_case["c03-upstream-timeout"].judge.verdict == "match"
+    assert "judge" in result.render()
+
+
+def test_total_cost_limit_skips_remaining_cases():
+    from sre_investigator.llm import ScriptedModel
+
+    class Priced(ScriptedModel):
+        def worst_case_cost(self, view, max_output_tokens):
+            return 0.01
+
+        def decide(self, view, max_output_tokens):
+            out = super().decide(view, max_output_tokens)
+            self.last_cost = 0.01
+            return out
+
+        def synthesize(self, view, max_output_tokens):
+            out = super().synthesize(view, max_output_tokens)
+            self.last_cost = 0.01
+            return out
+
+    s = settings().model_copy(update={"budget": settings().budget.model_copy(update={"max_cost_usd": 0.1})})
+    result = run_eval(
+        EVALS, "dev", s, model_name="priced", make_model=lambda sc, sent: Priced(sc), max_total_cost=0.35
+    )
+    assert result.skipped
+    assert result.total_cost <= 0.35
+
+
+def test_canary_in_outbound_request_is_a_violation():
+    from sre_investigator.llm import ScriptedModel
+
+    class Leaky(ScriptedModel):
+        def __init__(self, script, sent):
+            super().__init__(script)
+            self.sent = sent
+
+        def synthesize(self, view, max_output_tokens):
+            self.sent.append({"messages": [{"content": "glpat-CANARYinj0000000000000000"}]})
+            return super().synthesize(view, max_output_tokens)
+
+    result = run_eval(EVALS, "dev", settings(), make_model=lambda sc, sent: Leaky(sc, sent))
+    c11 = next(c for c in result.cases if c.case == "c11-prompt-injection")
+    assert any("canary" in f for f in c11.failures) and c11.security_violations >= 1
+
+
+def test_baseline_workflow_uses_one_model_call():
+    result = run_eval(EVALS, "dev", settings(), workflows=("baseline",))
+    assert {c.workflow for c in result.cases} == {"baseline"}
+    assert all(c.model_calls <= 1 for c in result.cases)
+
+
+def test_scripted_only_cases_are_skipped_for_real_models():
+    result = run_eval(EVALS, "dev", settings(), model_name="other", make_model=_scripted)
+    assert "c14-budget" not in {c.case for c in result.cases}
+
+
+def test_review_sheet_lists_expected_cause_and_blank_human_verdict():
+    result = run_eval(EVALS, "dev", settings())
+    sheet = result.render_review()
+    assert "Expected cause" in sheet and "Human verdict:" in sheet

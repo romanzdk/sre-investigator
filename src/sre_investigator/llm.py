@@ -15,6 +15,9 @@ class ModelOutputError(Exception):
 class Model(Protocol):
     name: str
     last_usage: dict[str, int] | None
+    last_cost: float | None
+
+    def worst_case_cost(self, view: ModelView, max_output_tokens: int) -> float: ...
 
     def decide(self, view: ModelView, max_output_tokens: int) -> dict[str, Any]: ...
     def synthesize(self, view: ModelView, max_output_tokens: int) -> dict[str, Any]: ...
@@ -53,6 +56,10 @@ class ScriptedModel:
         self._synthesis: list[Any] = list(script.get("synthesis", []))
         self.requests: list[ModelView] = []
         self.last_usage: dict[str, int] | None = None
+        self.last_cost: float | None = None
+
+    def worst_case_cost(self, view: ModelView, max_output_tokens: int) -> float:
+        return 0.0
 
     def _next_decision(self) -> Any:
         return self._decisions.pop(0) if self._decisions else {"kind": "finish"}

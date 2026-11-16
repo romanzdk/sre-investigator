@@ -18,5 +18,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": "permission-denied.md",
- "notes": "Ground truth: role grant revoked by a manual change; not visible in data."
+ "notes": "Ground truth: role grant revoked by a manual change; not visible in data.",
+ "expected_cause": "The service account is denied access to schema finance: its grant is missing (why it was removed is not visible in the evidence).",
+ "cause_determinable": true
 }

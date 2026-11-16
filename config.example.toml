@@ -15,8 +15,17 @@ source_timeout_s = 10
 model_timeout_s = 60
 max_evidence_chars = 4000
 max_context_chars = 24000
-max_output_tokens = 2000
+max_output_tokens = 8000
 max_failed_jobs = 3
+# per-run money limit; every model call reserves its worst case first
+max_cost_usd = 0.5
+
+# Used only with --model openrouter. The API key comes from OPENROUTER_API_KEY, never from this file.
+[model]
+name = "anthropic/claude-sonnet-5.5"
+reasoning_effort = "medium"
+price_in_per_mtok = 2.0
+price_out_per_mtok = 10.0
 
 [projects.orders-etl]
 project_id = 101

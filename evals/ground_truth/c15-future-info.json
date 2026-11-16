@@ -18,5 +18,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Ground truth (only known later): event replay. Nothing after 08:10 UTC may be shown."
+ "notes": "Ground truth (only known later): event replay. Nothing after 08:10 UTC may be shown.",
+ "expected_cause": "Duplicate rows reached the insert and violated orders_pkey; why they were duplicated is not visible before the incident time.",
+ "cause_determinable": true
 }

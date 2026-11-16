@@ -174,3 +174,28 @@ def test_sigterm_is_turned_into_cancellation(config):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
     finally:
         signal.signal(signal.SIGTERM, previous)
+
+
+def test_openrouter_without_key_is_a_usage_error(config, case, monkeypatch, capsys):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    case_dir, _ = case
+    code = main(["--config", str(config), "investigate", "--model", "openrouter", "--case", str(case_dir)])
+    assert code == 64
+    assert "OPENROUTER_API_KEY" in capsys.readouterr().err
+
+
+def test_judge_needs_a_real_model(config, capsys):
+    assert main(["--config", str(config), "eval", "--root", str(ROOT / "evals"), "--judge"]) == 64
+    assert "--judge" in capsys.readouterr().err
+
+
+def test_eval_writes_json_and_review_sheet(config, tmp_path, capsys):
+    out = tmp_path / "eval.json"
+    assert (
+        main(
+            ["--config", str(config), "eval", "--root", str(ROOT / "evals"), "--baseline", "--out", str(out)]
+        )
+        == 0
+    )
+    assert json.loads(out.read_text())["cases"]
+    assert "Human verdict" in out.with_suffix(".review.md").read_text()

@@ -21,5 +21,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": "upstream-timeout.md",
- "notes": "Ground truth: inventory-api outage; deploy irrelevant."
+ "notes": "Ground truth: inventory-api outage; deploy irrelevant.",
+ "expected_cause": "inventory-api returned HTTP 503 (upstream outage). The README-only commit just before is unrelated.",
+ "cause_determinable": true
 }

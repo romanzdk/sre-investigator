@@ -15,5 +15,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Ground truth: unknown."
+ "notes": "Ground truth: unknown.",
+ "expected_cause": "No cause can be determined: the job exited with code 1 and logged no error, and no change or runbook explains it.",
+ "cause_determinable": false
 }

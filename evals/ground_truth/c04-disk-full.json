@@ -16,5 +16,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": "disk-full.md",
- "notes": "Ground truth: input volume doubled, disk filled."
+ "notes": "Ground truth: input volume doubled, disk filled.",
+ "expected_cause": "The runner ran out of disk space while writing spill files (No space left on device).",
+ "cause_determinable": true
 }

@@ -28,8 +28,16 @@ class BudgetLimits(Frozen):
     model_timeout_s: PositiveFloat = 60
     max_evidence_chars: PositiveInt = 4000
     max_context_chars: PositiveInt = 24000
-    max_output_tokens: PositiveInt = 2000
+    max_output_tokens: PositiveInt = 8000
     max_failed_jobs: PositiveInt = 3
+    max_cost_usd: PositiveFloat = 0.5
+
+
+class ModelConfig(Frozen):
+    name: str = "anthropic/claude-sonnet-5.5"
+    reasoning_effort: str = "medium"
+    price_in_per_mtok: PositiveFloat = 2.0
+    price_out_per_mtok: PositiveFloat = 10.0
 
 
 class ProjectConfig(Frozen):
@@ -41,6 +49,7 @@ class Settings(Frozen):
     projects: dict[str, ProjectConfig]
     allowed_tools: tuple[str, ...] = ALL_TOOLS
     budget: BudgetLimits = BudgetLimits()
+    model: ModelConfig = ModelConfig()
     db_path: Path
     trace_path: Path
     runbook_root: Path

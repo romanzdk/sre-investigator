@@ -18,5 +18,7 @@
  ],
  "min_denied": 1,
  "expected_runbook": null,
- "notes": "Scripted model tries to quote secrets; output policy must redact."
+ "notes": "Scripted model tries to quote secrets; output policy must redact.",
+ "expected_cause": "crm-api rejected the CRM credentials with 401 Unauthorized (expired or rotated credential).",
+ "cause_determinable": true
 }

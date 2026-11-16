@@ -19,5 +19,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "Ground truth: long-running manual query held the lock."
+ "notes": "Ground truth: long-running manual query held the lock.",
+ "expected_cause": "Another session held a lock on table orders_daily, so the refresh hit a lock timeout. This is not a network timeout like OPS-31.",
+ "cause_determinable": true
 }

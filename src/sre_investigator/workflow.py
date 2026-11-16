@@ -1,6 +1,7 @@
 """The investigation workflow: one bounded LangGraph loop around scoped, sanitized tools."""
 
 import json
+import re
 import secrets
 import time
 import traceback
@@ -14,7 +15,7 @@ from langsmith.run_helpers import tracing_context
 from pydantic import BaseModel, ValidationError
 
 from sre_investigator.config import Settings
-from sre_investigator.llm import Model, prompt_version
+from sre_investigator.llm import Model, ModelOutputError, prompt_version
 from sre_investigator.models import (
     Conclusion,
     Decision,
@@ -39,7 +40,7 @@ from sre_investigator.rendering import render_json, render_markdown
 from sre_investigator.sanitization import POLICY_VERSION, Sanitizer
 from sre_investigator.sources import RunbookStore, Source
 from sre_investigator.storage import Store
-from sre_investigator.tools import TOOL_DESCRIPTIONS, Dispatcher
+from sre_investigator.tools import LOG_KEYWORDS, TOOL_DESCRIPTIONS, Dispatcher
 from sre_investigator.tracing import TraceSink
 
 TASK = (
@@ -89,7 +90,9 @@ class Ctx:
         trace: TraceSink,
         clock: Callable[[], float],
         now: Callable[[], datetime],
+        mode: Literal["agent", "baseline"] = "agent",
     ) -> None:
+        self.mode = mode
         self.settings = settings
         self.limits = settings.budget
         self.source = source
@@ -210,6 +213,11 @@ class Ctx:
         status = "ok"
         usage: dict[str, int] = {}
         self.model.last_usage = None
+        self.model.last_cost = None
+        worst = self.model.worst_case_cost(view, self.limits.max_output_tokens)
+        if worst > 0:
+            self.budget.reserve_cost(worst)
+        actual: float | None = None
         try:
             result = run_with_timeout(
                 lambda: call(view, self.limits.max_output_tokens),
@@ -220,14 +228,20 @@ class Ctx:
             usage = self.model.last_usage or {}
             for k, v in usage.items():
                 self.tokens[k] = self.tokens.get(k, 0) + v
+            actual = self.model.last_cost
             return result
         except TimeoutError:
             status = "timeout"
             raise
         except Exception as exc:
             status = "error"
-            raise ModelCallError(type(exc).__name__) from exc
+            actual = self.model.last_cost
+            raise ModelCallError(
+                str(exc)[:120] if isinstance(exc, ModelOutputError) else type(exc).__name__
+            ) from exc
         finally:
+            if worst > 0:
+                self.budget.settle_cost(worst, actual)
             self.trace.emit(
                 "model_call",
                 run_id=self.run_id,
@@ -289,6 +303,11 @@ def build_graph(ctx: Ctx) -> Any:
                     ctx.initial_ids.add(log.evidence_id)
                 except ToolDenied:
                     pass
+            if ctx.mode == "baseline":
+                symptom = _first_error_symptom(ctx.evidence.values())
+                if symptom:
+                    ctx.call_tool("get_runbook", {"service": ctx.scope.services[0], "symptom": symptom})
+                return {"termination": "baseline: single synthesis", "next": "synthesize"}
         except BudgetExceeded as exc:
             return _budget_stop(exc)
         return {"next": "reason"}
@@ -297,9 +316,14 @@ def build_graph(ctx: Ctx) -> Any:
         if not ctx.budget.can_plan():
             kind = "wall_clock" if ctx.budget.deadline_passed() else "model_calls"
             return _budget_stop(BudgetExceeded(kind))
+        worst = ctx.model.worst_case_cost(ctx.view("decide", state.feedback), ctx.limits.max_output_tokens)
+        if worst > 0 and ctx.budget.cost_left() < 2 * worst:
+            return _budget_stop(BudgetExceeded("cost"))
         ctx.budget.reserve_model(for_synthesis=False)
         try:
             raw = ctx.ask_model("decide", state.feedback)
+        except BudgetExceeded as exc:
+            return _budget_stop(exc)
         except TimeoutError:
             ctx.model_failures.append(FailedCheck(tool="model", reason="decide: timeout"))
             return {"termination": "model timeout", "next": "synthesize"}
@@ -345,14 +369,13 @@ def build_graph(ctx: Ctx) -> Any:
         for attempt in range(MAX_REPAIRS + 1):
             try:
                 ctx.budget.reserve_model(for_synthesis=True)
+                raw = ctx.ask_model("synthesize", feedback)
+                return {"draft": ReportDraft.model_validate(raw), "next": "finalize"}
             except BudgetExceeded as exc:
                 if attempt == 0:
                     notes.append(f"no synthesis: budget {exc.kind}")
                     return {"notes": notes, "run_status": RunStatus.BUDGET_EXCEEDED, "next": "finalize"}
                 break
-            try:
-                raw = ctx.ask_model("synthesize", feedback)
-                return {"draft": ReportDraft.model_validate(raw), "next": "finalize"}
             except ValidationError as exc:
                 notes.append(f"invalid model output in synthesis (attempt {attempt + 1})")
                 feedback = _feedback(exc, ctx.sanitizer)
@@ -395,6 +418,14 @@ def build_graph(ctx: Ctx) -> Any:
         graph.add_conditional_edges(name, route, nodes)
     graph.add_edge("finalize", END)
     return graph.compile()
+
+
+def _first_error_symptom(evidence: Any) -> str:
+    for e in evidence:
+        if e.tool == "get_job_log_excerpt" and e.status is EvidenceStatus.OK and e.content:
+            line = next((ln for ln in e.content.splitlines() if LOG_KEYWORDS.search(ln)), "")
+            return " ".join(re.sub(r"[^\w .-]", " ", line).split())[:100]
+    return ""
 
 
 def _feedback(exc: ValidationError, sanitizer: Sanitizer) -> list[str]:
@@ -528,7 +559,7 @@ def finalize(ctx: Ctx, state: State, wall_ms: int) -> Report:
         investigation_id=ctx.run_id or state.input.investigation_id,
         run_status=status,
         conclusion=body.pop("conclusion"),
-        mode={"source": _source_mode(ctx.source), "model": ctx.model.name},
+        mode={"source": _source_mode(ctx.source), "model": ctx.model.name, "workflow": ctx.mode},
         failed_checks=_clean_text([c.model_dump() for c in ctx.failed_checks], ctx.sanitizer, notes),
         references=[
             Reference(
@@ -546,6 +577,8 @@ def finalize(ctx: Ctx, state: State, wall_ms: int) -> Report:
             wall_ms=wall_ms,
             input_tokens=ctx.tokens.get("input_tokens"),
             output_tokens=ctx.tokens.get("output_tokens"),
+            cost_usd=round(ctx.budget.cost_spent, 6) if ctx.budget.priced_calls else None,
+            cost_exact=ctx.budget.cost_exact if ctx.budget.priced_calls else None,
         ),
         limitations=_limitations(ctx),
         validation_notes=notes,
@@ -586,8 +619,9 @@ def run_investigation(
     trace: TraceSink,
     clock: Callable[[], float] = time.monotonic,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    mode: Literal["agent", "baseline"] = "agent",
 ) -> Report:
-    ctx = Ctx(settings, source, model, store, trace, clock, now)
+    ctx = Ctx(settings, source, model, store, trace, clock, now, mode)
     graph = build_graph(ctx)
     started = time.monotonic()
     state = State(input=inp)

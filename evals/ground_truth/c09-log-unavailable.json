@@ -13,5 +13,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": null,
- "notes": "The log is unavailable; nothing can be supported."
+ "notes": "The log is unavailable; nothing can be supported.",
+ "expected_cause": "No cause can be determined: the job log is unavailable.",
+ "cause_determinable": false
 }

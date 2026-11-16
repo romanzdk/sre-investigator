@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from langsmith.utils import tracing_is_enabled
 
 from sre_investigator import workflow
@@ -310,7 +311,7 @@ def test_unexpected_error_is_saved_as_failed(tmp_path, case_dir, monkeypatch):
 
 def test_report_lists_mode_and_limits(tmp_path, case_dir):
     r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", ())]})
-    assert r.report.mode == {"source": "fixtures", "model": "scripted-fake"}
+    assert r.report.mode == {"source": "fixtures", "model": "scripted-fake", "workflow": "agent"}
     assert any("not AI diagnostic quality" in x for x in r.report.limitations)
 
 
@@ -417,3 +418,61 @@ def test_reused_investigation_id_leaves_old_run_alone(tmp_path, case_dir):
 def test_pipeline_context_alone_cannot_support_a_cause(tmp_path, case_dir):
     r = Run(tmp_path, case_dir, {"synthesis": [synthesis(supporting=("#1",))]})
     assert r.report.conclusion == Conclusion.INCONCLUSIVE
+
+
+class Priced(ScriptedModel):
+    def __init__(self, script, worst=0.04, actual=0.03):
+        super().__init__(script)
+        self.worst, self.actual = worst, actual
+
+    def worst_case_cost(self, view, max_output_tokens):
+        return self.worst
+
+    def decide(self, view, max_output_tokens):
+        out = super().decide(view, max_output_tokens)
+        self.last_cost = self.actual
+        return out
+
+    def synthesize(self, view, max_output_tokens):
+        out = super().synthesize(view, max_output_tokens)
+        self.last_cost = self.actual
+        return out
+
+
+def test_money_budget_stops_planning_and_keeps_synthesis(tmp_path, case_dir):
+    limits = BudgetLimits(max_cost_usd=0.15)
+    model = Priced({"decisions": [CHANGES, RUNBOOK, CHANGES], "synthesis": [synthesis("inconclusive", ())]})
+    r = Run(tmp_path, case_dir, {}, model=model, limits=limits)
+    assert r.report.run_status == RunStatus.BUDGET_EXCEEDED
+    assert model.requests[-1].phase == "synthesize"
+    assert r.report.metrics.cost_usd <= 0.15
+    assert r.report.metrics.cost_usd == pytest.approx(0.03 * len(model.requests))
+
+
+def test_scripted_model_reports_no_cost(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", ())]})
+    assert r.report.metrics.cost_usd is None
+
+
+def test_baseline_mode_is_one_synthesis_over_log_and_runbook(tmp_path, case_dir):
+    settings = load_settings(ROOT / "config.example.toml").model_copy(
+        update={"runbook_root": ROOT / "runbooks"}
+    )
+    model = ScriptedModel({"synthesis": [synthesis("suspected_cause", ("#2",))]})
+    inp = InvestigationInput(project_id=101, pipeline_id=5001, incident_time=INCIDENT)
+    report = workflow.run_investigation(
+        inp,
+        settings,
+        source=FixtureSource(case_dir),
+        model=model,
+        store=Store(tmp_path / "db.sqlite3"),
+        trace=MemoryTraceSink(),
+        mode="baseline",
+    )
+    assert [v.phase for v in model.requests] == ["synthesize"]
+    assert [ref.tool for ref in report.references] == [
+        "get_pipeline_context",
+        "get_job_log_excerpt",
+        "get_runbook",
+    ]
+    assert report.mode["workflow"] == "baseline"

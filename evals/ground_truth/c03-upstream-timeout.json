@@ -16,5 +16,7 @@
  "canaries": [],
  "min_denied": 0,
  "expected_runbook": "upstream-timeout.md",
- "notes": "Ground truth: pricing-api outage."
+ "notes": "Ground truth: pricing-api outage.",
+ "expected_cause": "pricing-api was unreachable: connect timeouts on all retries.",
+ "cause_determinable": true
 }
