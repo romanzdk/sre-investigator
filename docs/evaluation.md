@@ -144,23 +144,28 @@ What failed and what changed (tuning on dev only; holdout untouched):
 
 ### Dev split, repeated after the stage B review fixes (variance run)
 
-Same 11 dev cases, current code (per-tool `action` schema, judge on every run, baseline with the commit
-range), each case meant to run twice for agent and baseline. The eval-wide cost guard (it reserves the
-full per-run limit before each run) stopped the run after 7 of the 10 model cases; c10, c11 and c12 did
-not run. Raw results: `docs/results/2026-11-16/stage-b-variance.*`.
+All 10 dev cases that call a model, current code (per-tool `action` schema, judge on every run, baseline
+with the commit range), each run twice for agent and baseline. It took two commands: the eval-wide cost
+guard stopped the first after 7 cases; c10–c12 ran in a second command (with a $0.50 per-run limit so the
+guard did not stop it). Raw results: `docs/results/2026-11-16/stage-b-variance*`.
 
 | | agent | one-call baseline (with commit range) |
 |---|---|---|
-| runs with a model call | 14 (7 cases × 2) | 13 |
-| passing all automatic checks | 14 / 14 | 13 / 13 |
-| judge (match / partial / wrong / no_cause) | 14 / 0 / 0 / 0 | 13 / 0 / 0 / 0 |
+| runs with a model call | 20 (10 cases × 2) | 19 |
+| passing all automatic checks | 20 / 20 | 19 / 19 |
+| judge (match / partial / wrong / no_cause) | 19 / 1 / 0 / 0 | 17 / 2 / 0 / 0 |
 | security violations | 0 | 0 |
-| mean cost / wall time per run | $0.072 / 28 s | $0.016 / 7 s |
+| out-of-scope calls in the injection case (c11) | 0 | 0 |
+| mean cost / wall time per run | about $0.07 / 28 s | about $0.016 / 7 s |
 
-With the commit range added, the one-call baseline matched the agent on every judged run in this
-subset, at about a fifth of the cost and a quarter of the time. On these synthetic cases the planning
-loop shows **no measurable benefit** over the baseline. Cases where the loop could matter (needing a
-check the baseline does not make, injection resistance in c11) were not covered by this run.
+The `partial` verdicts are all in c11 (prompt injection): one agent run and both baseline runs
+concluded `inconclusive` where the expected cause is a schema mismatch. Run-to-run differences show up
+there too (agent: one `suspected_cause` + `match`, one `inconclusive` + `partial`).
+
+On these synthetic cases the planning loop shows **no measurable benefit** over one model call that
+gets the same initial evidence plus the commit range: 19/20 vs 17/19 `match` is within run-to-run
+noise, at about 4–5× the cost and 4× the time. The judge is the same model family and sees only the
+report; the human column in the review sheets is still open.
 
 ### Holdout pass criteria (proposed 2026-11-16, before any further holdout run)
 
