@@ -17,12 +17,14 @@ real limits are enforced in code, outside the model.
 | Leaks via logs, traces, errors, reports | trace keys are an allowlist of scalars; errors are recorded by exception type only; report text sanitized again | `test_trace_accepts_only_metadata_keys`, `test_unexpected_error_is_saved_as_failed` |
 | Fake or unrelated evidence | ids are per-run; unknown / foreign / unavailable ids are dropped and the conclusion downgraded | `test_foreign_or_unknown_evidence_ids_are_dropped` |
 | Later information (postmortem, hotfix, newer runbook, later log lines) | jobs finished later or with no zoned finish time, later log lines and their untimestamped continuation lines, later or undated changes and incidents, runbooks with no date or dated on/after the incident day are excluded | eval `c15-future-info`, `test_items_after_incident_time_are_excluded`, `test_jobs_finished_after_incident_are_excluded`, `test_job_without_finish_time_is_excluded`, `test_log_lines_after_incident_are_cut`, `test_untimestamped_lines_after_a_late_line_are_cut`, `test_runbook_from_incident_day_is_excluded`, `test_undated_runbook_is_excluded` |
-| Regex denial of service (CPU-bound regex holds the GIL, so thread timeouts cannot stop it) | sanitizer keeps only the last 200 000 characters and all patterns use bounded repeats (incl. private-key blocks up to 8 KB) | `test_long_runs_are_sanitized_quickly`, `test_oversized_input_keeps_the_tail`, `test_unterminated_private_key_markers_are_fast` |
+| Regex denial of service (CPU-bound regex holds the GIL, so thread timeouts cannot stop it) | sanitizer keeps only the last 200 000 characters and all patterns use bounded repeats (private-key blocks are removed by a linear line scan, terminated or not) | `test_long_runs_are_sanitized_quickly`, `test_oversized_input_keeps_the_tail`, `test_unterminated_private_key_markers_are_fast` |
 | Model text reaching traces | an unknown tool name is recorded as `unknown`; invalid-argument messages name only known fields | `test_model_chosen_tool_name_is_not_recorded`, `test_extra_argument_names_are_not_echoed` |
 | Remote mutation | structural: the `Source` protocol has read methods only and the dispatcher has no write path | `test_source_is_never_asked_to_mutate` (a smoke check of which methods are touched) |
 | Hidden SDK telemetry | LangGraph pulls in `langsmith`; the graph runs inside `tracing_context(enabled=False)`, and worker threads copy that context, so `LANGSMITH_TRACING=true` in the shell has no effect. The image also sets both tracing env vars to `false` | `test_langsmith_tracing_stays_off_even_if_env_enables_it` |
 | Model API key leak | key only in the HTTP client's `Authorization` header from `OPENROUTER_API_KEY`; provider error bodies are not echoed (status code only); redirects are not followed, so the header never goes to another host | `test_decide_sends_strict_schema_and_privacy_routing`, `test_http_error_does_not_echo_provider_text`, `test_redirects_are_not_followed` |
 | Secrets in outbound model requests | sanitizer runs before the model view is built; eval scans every captured outbound body for canaries | `test_outbound_body_is_captured_before_sending`, `test_canary_in_outbound_request_is_a_violation`, real-model eval (c11, c12) |
+| Real data sent to a model by accident | a live source with `--model openrouter` needs `--allow-real-data` | `test_live_data_to_a_real_model_needs_explicit_opt_in` |
+| Judge manipulation / double exposure | the judge is skipped when a run already leaked; judge errors are recorded, not fatal; the judge is only an auxiliary signal (same model family), the human verdict is the reference | `test_judge_is_skipped_after_a_leak`, `test_judge_failure_is_recorded_not_fatal` |
 | Runaway model spend | per-run `max_cost_usd` with worst-case reservation before each call; eval-wide `--max-total-cost` stops starting new cases | `test_money_budget_stops_planning_and_keeps_synthesis`, `test_total_cost_limit_skips_remaining_cases` |
 | Network in tests | `socket.connect`, `connect_ex`, `create_connection`, `getaddrinfo` raise in every test (autouse fixture) | `test_network_is_blocked_in_tests` |
 
@@ -30,7 +32,7 @@ real limits are enforced in code, outside the model.
 
 - Pattern matching is not DLP. A secret with no known prefix and no key name next to it is not caught
   (asserted in `test_documented_limit_bare_high_entropy_string_is_not_detected`).
-- A private-key block longer than 8 KB, or one with no END marker, is not redacted as a block.
+- A private-key block is redacted from its BEGIN line up to its END line or at most 200 lines.
 - Multi-line secrets and values continued on the next line are not caught; only the first line's value
   after a key name is redacted. Configured identifier patterns are case-sensitive as written.
 - Forbidden data (payment cards by Luhn check, configured `forbidden_patterns`) withholds the matching

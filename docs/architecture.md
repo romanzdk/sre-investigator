@@ -74,8 +74,8 @@ values.
 | `wall_clock_s` | checked before each call; per-call timeouts never exceed the time left. Planning stops while `min(model_timeout_s, wall_clock_s / 2)` is still left, and planning model calls and tool calls get timeouts that never reach into that reserve, so synthesis has time. If the clock is gone anyway: no synthesis call, `budget_exceeded`, deterministic partial report |
 | `source_timeout_s`, `model_timeout_s` | the caller stops waiting; the worker thread is a daemon and its result is ignored |
 | `max_evidence_chars`, `max_context_chars` | evidence cut (after redaction) and model view size |
-| `max_output_tokens` | passed to the model as `max_tokens` (includes the model's reasoning); the scripted model ignores it |
-| `max_cost_usd` | money limit per run. Before each model call its worst case is reserved (prompt size at 2.5 chars/token × input price + `max_output_tokens` × output price) and settled with the provider-reported cost afterwards; a call whose cost is not reported (timeout, error) is charged at the reservation, and the report marks the cost as not exact. Planning stops while less than two worst-case calls are left, so synthesis keeps its share |
+| `max_output_tokens`, `max_decide_tokens` | `max_tokens` for synthesis and planning calls (includes the model's reasoning); the scripted model ignores them |
+| `max_cost_usd` | money limit per run (default $1). Before each model call its worst case is reserved — input counted as one token per UTF-8 byte of everything sent (an upper bound for any tokenizer) plus `max_tokens` × output price — and settled afterwards with the cost from that call's own reply. A call whose cost is not reported (timeout, transport error) is charged at the reservation and the report marks the cost as not exact. A planning call runs only while its worst case plus a synthesis call's worst case are still left |
 | `max_failed_jobs` | failed job logs fetched up front |
 
 Invalid model output gets one retry (it costs a model call). Planning retries do not extend the budget.
@@ -90,16 +90,25 @@ returned.
 
 `openrouter.OpenRouterModel` calls OpenRouter's chat completions endpoint with `httpx` (no retries, no
 redirects). Each call sends the versioned system prompt and the model view as JSON, and asks for a
-strict JSON-schema answer (`response_format.json_schema`, `strict: true`). The schema is hand-written
-and simpler than the Pydantic models (all fields required, nullable tool arguments); the workflow still
-validates every answer with `Decision` / `ReportDraft`, and non-JSON text becomes invalid output that
-goes through the repair retry. `finish_reason` other than `stop` (length, content filter, error) is a
-model error. Routing is restricted with `provider: {zdr: true, data_collection: "deny",
+strict JSON-schema answer (`response_format.json_schema`, `strict: true`). The planning schema's
+`action` is one of: `finish`, or `check` with exactly one tool and only that tool's arguments, so the
+model cannot mix arguments across tools. Over-long text is trimmed to the Pydantic limits instead of
+being rejected (strict schemas cannot carry `maxLength`). The workflow still validates every answer with
+`Decision` / `ReportDraft`; non-JSON text becomes invalid output that goes through the repair retry.
+`finish_reason` other than `stop` (length, content filter, error) is a model error that still reports
+its cost. Each call returns a `Reply` carrying its own usage and cost, so a call that finishes after a
+timeout cannot change another call's accounting. The HTTP client ignores proxy environment variables
+(`trust_env=False`) so the bearer key goes only to OpenRouter, and it is closed after each run. Routing is restricted with `provider: {zdr: true, data_collection: "deny",
 require_parameters: true, max_price}`. Reasoning effort comes from `[model]` in the config (default
 `medium`).
 
 The one-call **baseline** (`run_investigation(..., mode="baseline")`) collects the same initial context,
-adds the runbook matching the first error line, and makes a single synthesis call — no planning loop.
+adds the commit range of the pipeline and the runbook matching the first error line, and makes a single
+synthesis call — no planning loop. (The stage B results from 2026-11-16 used an earlier baseline without
+the commit range.)
+
+**Real-data gate:** `investigate --model openrouter` on a live source (not a synthetic `--case`) refuses
+to run without `--allow-real-data`, which stands for the data owner's approval.
 It goes through the same dispatcher, sanitizer and report validation, so the comparison only differs in
 the loop.
 
