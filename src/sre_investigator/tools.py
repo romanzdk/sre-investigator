@@ -293,11 +293,12 @@ class Dispatcher:
                 hit = self._runbooks.find(s, sym)
                 if hit is None:
                     return Fetched("no matching runbook", f"runbooks/{s}")
-                if hit.updated and not self._in_time(f"{hit.updated}T00:00:00+00:00"):
+                if not hit.updated or not self._in_time(f"{hit.updated}T00:00:00+00:00"):
                     return Fetched(
-                        f"runbook {hit.name} was updated after the incident time and is excluded",
+                        f"runbook {hit.name} has no update date or was updated after the incident time; "
+                        "excluded",
                         f"runbooks/{hit.name}",
                     )
-                header = f"runbook {hit.name} version {hit.version} updated {hit.updated or 'unknown'}"
+                header = f"runbook {hit.name} version {hit.version} updated {hit.updated}"
                 return Fetched(f"{header}\n{hit.text}", f"runbooks/{hit.name}@{hit.version}")
         raise ToolDenied("unknown tool arguments")

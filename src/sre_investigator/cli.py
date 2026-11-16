@@ -1,9 +1,11 @@
 import argparse
 import json
 import os
+import signal
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NoReturn
 
 from pydantic import ValidationError
 
@@ -30,10 +32,22 @@ class UsageError(Exception):
     pass
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(USAGE_ERROR, f"error: {message}\n")
+
+
+def _raise_interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def install_signal_handlers() -> None:
+    signal.signal(signal.SIGTERM, _raise_interrupt)
+
+
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="sre-investigator", description="Offline-first investigator for failed pipelines."
-    )
+    p = Parser(prog="sre-investigator", description="Offline-first investigator for failed pipelines.")
     p.add_argument(
         "--config",
         type=Path,
@@ -127,6 +141,8 @@ def _runs(args: argparse.Namespace) -> int:
 def _purge(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     days = settings.retention_days if args.older_than_days is None else args.older_than_days
+    if days < 0:
+        raise UsageError("--older-than-days must be 0 or more")
     store = Store(settings.db_path)
     runs = store.purge(timedelta(days=days))
     store.close()
@@ -148,10 +164,11 @@ def _eval(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    install_signal_handlers()
     handlers = {"investigate": _investigate, "runs": _runs, "purge": _purge, "eval": _eval}
     try:
         return handlers[args.command](args)
-    except (UsageError, ValidationError, FileNotFoundError, ValueError) as exc:
+    except (UsageError, ValidationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return USAGE_ERROR
 

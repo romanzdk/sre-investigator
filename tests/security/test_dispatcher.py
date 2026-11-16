@@ -149,3 +149,28 @@ def test_log_with_forbidden_data_is_withheld(write_case):
     ev = make(case).call("get_job_log_excerpt", {"project_id": 101, "job_id": 9001})
     assert ev.status == EvidenceStatus.WITHHELD
     assert ev.content is None and ev.detail == "forbidden:payment_card"
+
+
+def _runbook_root(tmp_path, updated_line):
+    root = tmp_path / "rb"
+    root.mkdir()
+    (root / "x.md").write_text(
+        f"<!-- SYNTHETIC -->\nservice: orders-etl\nsymptoms: missing column\n{updated_line}---\nBODY-TEXT\n"
+    )
+    return root
+
+
+def test_runbook_updated_after_incident_is_excluded(case_dir, tmp_path):
+    root = _runbook_root(tmp_path, "updated: 2026-09-01\n")
+    ev = make(case_dir, runbook_root=root).call(
+        "get_runbook", {"service": "orders-etl", "symptom": "missing column"}
+    )
+    assert "BODY-TEXT" not in ev.content and "excluded" in ev.content
+
+
+def test_undated_runbook_is_excluded(case_dir, tmp_path):
+    root = _runbook_root(tmp_path, "")
+    ev = make(case_dir, runbook_root=root).call(
+        "get_runbook", {"service": "orders-etl", "symptom": "missing column"}
+    )
+    assert "BODY-TEXT" not in ev.content and "excluded" in ev.content

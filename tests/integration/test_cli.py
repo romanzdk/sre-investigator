@@ -116,3 +116,61 @@ def test_missing_script_is_a_clear_error(config, case, capsys):
     code = main(["--config", str(config), "investigate", "--case", str(case_dir)])
     assert code == 64
     assert "script" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["investigate"],
+        ["investigate", "--case", "x", "--project", "1"],
+        ["purge", "--older-than-days", "abc"],
+    ],
+)
+def test_argparse_errors_use_the_usage_exit_code(config, argv):
+    with pytest.raises(SystemExit) as e:
+        main(["--config", str(config), *argv])
+    assert e.value.code == 64
+
+
+def test_negative_purge_age_is_rejected(config, case, capsys):
+    case_dir, script = case
+    main(["--config", str(config), "investigate", "--case", str(case_dir), "--script", str(script)])
+    assert main(["--config", str(config), "purge", "--older-than-days", "-5"]) == 64
+    capsys.readouterr()
+    main(["--config", str(config), "runs"])
+    assert "completed" in capsys.readouterr().out
+
+
+def test_unwritable_out_is_a_clean_error(config, case, tmp_path, capsys):
+    case_dir, script = case
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    code = main(
+        [
+            "--config",
+            str(config),
+            "investigate",
+            "--case",
+            str(case_dir),
+            "--script",
+            str(script),
+            "--out",
+            str(blocker / "sub"),
+        ]
+    )
+    assert code == 64
+    assert "error:" in capsys.readouterr().err
+
+
+def test_sigterm_is_turned_into_cancellation(config):
+    import signal
+
+    from sre_investigator import cli
+
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        cli.install_signal_handlers()
+        with pytest.raises(KeyboardInterrupt):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+    finally:
+        signal.signal(signal.SIGTERM, previous)

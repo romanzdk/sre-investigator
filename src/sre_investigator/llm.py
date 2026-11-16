@@ -43,7 +43,7 @@ class ScriptedModel:
     """TEST ADAPTER, not AI. Replays a fixed script so the workflow can be tested deterministically.
 
     Script entries may be deliberately invalid. `#N` is replaced by the N-th evidence id in the view.
-    `{"sleep": s}` waits s seconds (to test timeouts) and is then skipped.
+    A `"sleep": s` key waits s seconds (to test timeouts) and is removed from the returned entry.
     """
 
     name = "scripted-fake"
@@ -60,6 +60,7 @@ class ScriptedModel:
     def _play(self, entry: Any, view: ModelView) -> dict[str, Any]:
         if isinstance(entry, dict) and "sleep" in entry:
             time.sleep(float(entry["sleep"]))
+            entry = {k: v for k, v in entry.items() if k != "sleep"}
         resolved: dict[str, Any] = _resolve(entry, [e["evidence_id"] for e in view.evidence])
         return resolved
 

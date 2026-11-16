@@ -136,11 +136,30 @@ def test_second_invalid_decision_stops_planning(tmp_path, case_dir):
     assert r.report.run_status == RunStatus.COMPLETED
 
 
-def test_invalid_synthesis_gives_deterministic_partial_report(tmp_path, case_dir):
+def test_invalid_synthesis_fails_the_run_with_partial_report(tmp_path, case_dir):
     r = Run(tmp_path, case_dir, {"synthesis": [{"summary": ""}, {"conclusion": "certain"}]})
+    assert r.report.run_status == RunStatus.FAILED
     assert r.report.conclusion == Conclusion.NOT_EVALUATED
-    assert "No model synthesis" in r.report.summary
+    assert "No model synthesis (synthesis failed" in r.report.summary
     assert len(r.report.references) == 2
+
+
+def test_missing_synthesis_fails_the_run(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {})
+    assert r.report.run_status == RunStatus.FAILED
+    assert r.run["status"] == "failed"
+
+
+def test_blocked_run_does_not_suggest_more_budget(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {}, source=LiveSource())
+    assert "budget" not in r.report.next_step
+    assert "source unsupported" in r.report.next_step
+
+
+def test_unknown_contradicting_id_is_dropped_with_note(tmp_path, case_dir):
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis("suspected_cause", ("#2",), ("ev-nope",))]})
+    assert r.report.hypotheses[0].contradicting == []
+    assert any("ev-nope" in n for n in r.report.validation_notes)
 
 
 def test_tool_budget_exceeded_makes_no_extra_model_call(tmp_path, case_dir):
@@ -283,7 +302,7 @@ def test_unexpected_error_is_saved_as_failed(tmp_path, case_dir, monkeypatch):
         raise RuntimeError("secret detail glpat-CANARYaaaaBBBBccccDDDD1234")
 
     monkeypatch.setattr(workflow.Ctx, "view", boom)
-    r = Run(tmp_path, case_dir, {})
+    r = Run(tmp_path, case_dir, {"synthesis": [synthesis("inconclusive", ())]})
     assert r.report.run_status == RunStatus.FAILED
     assert r.run["status"] == "failed"
     assert "CANARY" not in r.report.model_dump_json()

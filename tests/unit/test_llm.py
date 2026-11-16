@@ -52,3 +52,8 @@ def test_missing_synthesis_is_an_error():
 def test_prompt_is_versioned_and_says_data_is_untrusted():
     assert len(prompt_version()) == 12
     assert "untrusted" in load_prompt().lower()
+
+
+def test_sleep_key_is_removed_after_waiting():
+    m = ScriptedModel({"decisions": [{"sleep": 0.01, "kind": "finish"}]})
+    assert m.decide(view(), 100) == {"kind": "finish"}

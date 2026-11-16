@@ -130,7 +130,7 @@ def baseline_runbook(case_dir: Path, settings: Settings, inp: InvestigationInput
         return None
     line = next((ln for ln in log.splitlines() if LOG_KEYWORDS.search(ln)), "")
     hit = RunbookStore(settings.runbook_root).find(project.services[0], line.lower())
-    if hit is None or (hit.updated and hit.updated > inp.incident_time.date().isoformat()):
+    if hit is None or not hit.updated or hit.updated > inp.incident_time.date().isoformat():
         return None
     return hit.name
 

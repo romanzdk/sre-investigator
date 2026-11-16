@@ -48,6 +48,13 @@ TASK = (
 )
 OMITTED = "[content omitted for context size; cite by id]"
 MAX_REPAIRS = 1
+NEXT_STEP = {
+    RunStatus.BLOCKED: "Fix the blocker ({reason}) and run again.",
+    RunStatus.BUDGET_EXCEEDED: "Review the referenced evidence manually, or rerun with a larger budget "
+    "({reason}).",
+    RunStatus.FAILED: "Check the failure ({reason}) and review the referenced evidence manually.",
+    RunStatus.CANCELLED: "The run was cancelled; review the referenced evidence or run again.",
+}
 
 
 class ModelCallError(Exception):
@@ -308,24 +315,36 @@ def build_graph(ctx: Ctx) -> Any:
         return {"pending": None, "next": "reason"}
 
     def synthesize(state: State) -> dict[str, Any]:
+        notes = list(state.notes)
+        failure = "invalid output"
         for attempt in range(MAX_REPAIRS + 1):
             try:
                 ctx.budget.reserve_model(for_synthesis=True)
             except BudgetExceeded as exc:
-                note = f"no synthesis: budget {exc.kind}"
-                status = RunStatus.BUDGET_EXCEEDED if attempt == 0 else state.run_status
-                return {"notes": [*state.notes, note], "run_status": status, "next": "finalize"}
+                if attempt == 0:
+                    notes.append(f"no synthesis: budget {exc.kind}")
+                    return {"notes": notes, "run_status": RunStatus.BUDGET_EXCEEDED, "next": "finalize"}
+                break
             try:
                 return {"draft": ReportDraft.model_validate(ctx.ask_model("synthesize")), "next": "finalize"}
             except ValidationError:
-                state.notes.append(f"invalid model output in synthesis (attempt {attempt + 1})")
+                notes.append(f"invalid model output in synthesis (attempt {attempt + 1})")
             except TimeoutError:
+                failure = "timeout"
                 ctx.model_failures.append(FailedCheck(tool="model", reason="synthesize: timeout"))
                 break
             except ModelCallError as exc:
+                failure = str(exc)
                 ctx.model_failures.append(FailedCheck(tool="model", reason=f"synthesize: {exc}"))
                 break
-        return {"notes": state.notes, "next": "finalize"}
+        update: dict[str, Any] = {
+            "notes": notes,
+            "termination": f"synthesis failed: {failure}",
+            "next": "finalize",
+        }
+        if state.run_status is RunStatus.RUNNING:
+            update["run_status"] = RunStatus.FAILED
+        return update
 
     def route(state: State) -> str:
         return state.next
@@ -377,6 +396,13 @@ def _check_refs(ids: list[str], usable: dict[str, Evidence], notes: list[str], w
     return kept
 
 
+def _known_refs(ids: list[str], evidence: dict[str, Evidence], notes: list[str]) -> list[str]:
+    for i in ids:
+        if i not in evidence:
+            notes.append(f"hypothesis: dropped unknown contradicting evidence id {i!r}")
+    return [i for i in ids if i in evidence]
+
+
 def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[str]) -> ReportDraft:
     observations = []
     for o in draft.observations:
@@ -389,7 +415,7 @@ def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[st
         h.model_copy(
             update={
                 "supporting": _check_refs(h.supporting, evidence, notes, "hypothesis"),
-                "contradicting": [i for i in h.contradicting if i in evidence],
+                "contradicting": _known_refs(h.contradicting, evidence, notes),
             }
         )
         for h in draft.hypotheses
@@ -450,8 +476,7 @@ def finalize(ctx: Ctx, state: State, wall_ms: int) -> Report:
             "see references. No diagnosis was made.",
             "conclusion": Conclusion.NOT_EVALUATED,
             "missing_evidence": list(state.missing),
-            "next_step": "Review the referenced evidence manually; "
-            "fix the blocker or rerun with a larger budget.",
+            "next_step": NEXT_STEP.get(status, NEXT_STEP[RunStatus.FAILED]).format(reason=reason),
         }
     body = _clean_text(body, ctx.sanitizer, notes)
     report = Report(

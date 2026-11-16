@@ -133,3 +133,23 @@ def test_cross_origin_redirect_is_refused():
     with pytest.raises(PolicyError):
         check_redirect("https://git.example.invalid/a", "https://cdn.example.invalid/b", ALLOWED)
     check_redirect("https://git.example.invalid/a", "https://git.example.invalid/b", ALLOWED)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Cookie: sessionid=CANARYcookie1; theme=dark",
+        "Set-Cookie: auth=CANARYcookie2; Path=/",
+        "session_id=CANARYsession3",
+        "ghp_CANARY0123456789abcdefghijklmnopqrstuv",
+        "github_pat_CANARY0123456789_abcdefghijklmnop",
+    ],
+)
+def test_cookies_sessions_and_github_tokens_are_redacted(line):
+    text = Sanitizer(KEY).clean(line).text
+    assert text is not None and "CANARY" not in text
+
+
+def test_json_structure_survives_redaction():
+    text = Sanitizer(KEY).clean('{"password":"CANARYa","client_secret":CANARYb}').text
+    assert text == '{"password":"[REDACTED]","client_secret":[REDACTED]}'

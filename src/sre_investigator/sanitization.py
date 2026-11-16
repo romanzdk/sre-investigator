@@ -35,7 +35,7 @@ SECRET_PARAM_NAMES = frozenset(
 )
 
 _SECRET_PARAM = "|".join(re.escape(n) for n in sorted(SECRET_PARAM_NAMES, key=len, reverse=True))
-_KEYWORD = r"password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key"
+_KEYWORD = r"password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|session[_-]?id"
 
 _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
 _PREFIX_RULES = [
@@ -43,6 +43,7 @@ _PREFIX_RULES = [
     for p in (
         r"\bgl(?:pat|ptt|dt|rt|cbt|soat|ft|imt|oas)-[A-Za-z0-9_-]{10,}",
         r"\bsk-(?:or-v1|ant-[a-z0-9]+)-[A-Za-z0-9_-]{10,}",
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
         r"\bxox[abprs]-[A-Za-z0-9-]{6,}",
         r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
         r"\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
@@ -50,11 +51,12 @@ _PREFIX_RULES = [
 ]
 _VALUE_RULES = [
     re.compile(r"(?im)^(\s*(?:proxy-)?authorization\s*:\s*)([^\n]+)$"),
+    re.compile(r"(?im)^(\s*(?:set-)?cookie\s*:\s*)([^\n]+)$"),
     re.compile(r"(?i)\b((?:bearer|basic)\s+)([A-Za-z0-9._~+/=-]{8,})"),
     re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)(@)"),
     re.compile(rf"(?i)([?&](?:{_SECRET_PARAM})=)([^&\s#\"']+)"),
     re.compile(
-        rf"(?i)(\b[A-Za-z0-9_.-]*(?:{_KEYWORD})[A-Za-z0-9_.-]*\"?\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;&]+)"
+        rf"(?i)(\b[A-Za-z0-9_.-]*(?:{_KEYWORD})[A-Za-z0-9_.-]*\"?\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;&}}\])]+)"
     ),
 ]
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -89,6 +91,14 @@ def _looks_like_card(text: str) -> bool:
         if len(digits) in (15, 16) and digits[0] in "3456" and _luhn_ok(digits):
             return True
     return False
+
+
+def _redact_value(m: re.Match[str]) -> str | None:
+    value = m.group(2)
+    if value.strip("\"'") == REDACTED:
+        return None
+    quote = value[0] if len(value) > 1 and value[0] in "\"'" and value[-1] == value[0] else ""
+    return m.group(1) + quote + REDACTED + quote + (m.group(3) if m.lastindex == 3 else "")
 
 
 class Sanitizer:
@@ -137,15 +147,7 @@ class Sanitizer:
         for rx in _PREFIX_RULES:
             text = sub(rx, lambda m: REDACTED, text)
         for rx in _VALUE_RULES:
-            text = sub(
-                rx,
-                lambda m: (
-                    None
-                    if m.group(2).strip("\"'") == REDACTED
-                    else m.group(1) + REDACTED + (m.group(3) if m.lastindex == 3 else "")
-                ),
-                text,
-            )
+            text = sub(rx, _redact_value, text)
         text = sub(
             _EMAIL,
             lambda m: (
