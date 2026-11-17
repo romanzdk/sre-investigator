@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 
 from pydantic import ValidationError
 
+from sre_investigator.cluster import ClusterSource
 from sre_investigator.config import InputError, Settings, load_settings
 from sre_investigator.gitlab import GitLabSource
 from sre_investigator.llm import ScriptedModel
@@ -63,7 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     inv = sub.add_parser("investigate", help="run one investigation")
     target = inv.add_mutually_exclusive_group(required=True)
     target.add_argument("--case", type=Path, help="SYNTHETIC fixture case directory")
-    target.add_argument("--project", type=int, help="live mode (not implemented, ends blocked)")
+    target.add_argument("--project", type=int, help="live GitLab pipeline (needs [gitlab] in the config)")
+    target.add_argument(
+        "--alert", type=Path, help="live pod-restart alert: one Alertmanager alert as JSON (needs [cluster])"
+    )
     inv.add_argument("--pipeline", type=int)
     inv.add_argument("--incident-time")
     inv.add_argument(
@@ -117,6 +121,15 @@ def _investigate(args: argparse.Namespace) -> int:
             if args.model == "scripted" and not script_path.is_file():
                 raise UsageError(f"scripted test-model file not found: {script_path} (use --script)")
             script = json.loads(script_path.read_text()) if args.model == "scripted" else {}
+        elif args.alert:
+            if args.model == "openrouter" and not args.allow_real_data:
+                raise UsageError(
+                    "sending live data to a real model needs --allow-real-data (data-owner approval)"
+                )
+            inp = InvestigationInput.model_validate({"alert": _read_alert(args.alert)})
+            source = _cluster_source(settings)
+            if isinstance(source, ClusterSource):
+                stack.callback(source.close)
         else:
             if args.pipeline is None or args.incident_time is None:
                 raise UsageError("--project needs --pipeline and --incident-time")
@@ -241,6 +254,29 @@ def _live_source(settings: Settings) -> Source:
             _take_secret("GITLAB_TOKEN"),
             timeout_s=settings.gitlab.timeout_s,
             max_log_bytes=settings.gitlab.max_log_bytes,
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+
+
+def _read_alert(path: Path) -> Any:
+    """One alert object, or an Alertmanager webhook payload with exactly one alert."""
+    data = json.loads(path.read_text())
+    if isinstance(data, dict) and "alerts" in data:
+        alerts = data["alerts"]
+        if not isinstance(alerts, list) or len(alerts) != 1:
+            raise UsageError("the alert file must hold exactly one alert")
+        data = alerts[0]
+    return data
+
+
+def _cluster_source(settings: Settings) -> Source:
+    if settings.cluster is None:
+        return LiveSource()
+    c = settings.cluster
+    try:
+        return ClusterSource(
+            c.context, c.prometheus_url, timeout_s=c.timeout_s, log_tail_lines=c.log_tail_lines
         )
     except ValueError as exc:
         raise UsageError(str(exc)) from None

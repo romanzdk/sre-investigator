@@ -47,6 +47,13 @@ real limits are enforced in code, outside the model.
   client cannot send anything but GET, but the identity itself could write; a bug elsewhere in the
   process, or a stolen token, would carry those rights. Use a `read_api` project or group token for any
   further or shared use.
+- **Known deviation (stage C2, alerts):** Kubernetes is read with the owner's own kube context, which can
+  write. The client (`cluster.py`) only ever runs `kubectl --context <fixed> get --raw <path>` as an
+  argument list (no shell), with paths from fixed templates under `/api/v1/namespaces/` or
+  `/apis/apps/v1/namespaces/` and names that passed the Kubernetes name pattern before they reach the
+  path. Prometheus / Thanos is read with GET on one fixed origin, without redirects or proxy settings,
+  and the model can only pick a query template by name. A dedicated read-only ServiceAccount is the
+  better setup for any further or shared use.
 - The sanitizer key for pseudonyms is random per run: pseudonyms are consistent inside one
   investigation and not linkable across runs. A hash or pseudonym is not anonymization.
 - V1 is a single-user CLI. Before team use: authentication and access control for stored reports, and a

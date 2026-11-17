@@ -39,6 +39,15 @@ class GitLabConfig(Frozen):
     max_log_bytes: PositiveInt = 2_000_000
 
 
+class ClusterConfig(Frozen):
+    """Live source for pod-restart alerts: the owner's kube context and a read-only Prometheus API."""
+
+    context: str = Field(pattern=r"^[\w.@-]{1,100}$")
+    prometheus_url: str = Field(pattern=r"^https://[^/@\s?#]+(/[^@\s?#]*)?$")
+    timeout_s: PositiveFloat = 20
+    log_tail_lines: PositiveInt = 2000
+
+
 class ModelConfig(Frozen):
     name: str = "anthropic/claude-sonnet-5.5"
     reasoning_effort: str = "medium"
@@ -59,6 +68,7 @@ class Settings(Frozen):
     budget: BudgetLimits = BudgetLimits()
     model: ModelConfig = ModelConfig()
     gitlab: GitLabConfig | None = None
+    cluster: ClusterConfig | None = None
     db_path: Path
     trace_path: Path
     runbook_root: Path

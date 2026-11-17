@@ -60,3 +60,12 @@ workloads = ["orders-api"]
 customer_id = "CUST-[0-9]{4,}"
 
 [forbidden_patterns]
+
+# Stage C2: live source for `investigate --alert`. Uses your own kube context, but the client only ever
+# runs `kubectl --context <context> get --raw <fixed path>`; metrics come from a read-only Prometheus /
+# Thanos API with fixed query templates. Keep real values in a config OUTSIDE the repo.
+# [cluster]
+# context = "my-cluster"
+# prometheus_url = "https://prometheus.example.invalid"
+# timeout_s = 20
+# log_tail_lines = 2000

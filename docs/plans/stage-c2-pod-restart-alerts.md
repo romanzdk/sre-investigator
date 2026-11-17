@@ -1,6 +1,6 @@
 # Plan: stage C2 — pod-restart alerts
 
-Status: steps 1–2 done (offline). Goal: investigate a "pod restarted N times" alert with the same bounded
+Status: steps 1–3 done; live source not yet run on a real alert. Goal: investigate a "pod restarted N times" alert with the same bounded
 workflow, and find out whether evidence the CI path cannot see (pod state, events, previous container
 logs, metrics) makes the reports better than *inconclusive*.
 
@@ -69,7 +69,7 @@ first, then 3–5 past ones with a known cause, so a human can grade the reports
 
 1. Synthetic cases + ground truth + fake scripts in `evals/alerts/` (done: 10 cases, 7 dev / 3 holdout).
 2. Fixture source + tools + dispatcher checks + tests (done; `get_changes` for image tags is deferred).
-3. Kubernetes and Prometheus sources (fixed origins, GET only, tests with mocked transports).
+3. Kubernetes and Prometheus sources (done: `cluster.py`, tests with a fake kubectl and HTTP transport).
 4. Model eval on synthetic cases (budget about $1–2).
 5. Pilot on real alerts (owner's kube context, data approval).
 
