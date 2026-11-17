@@ -13,6 +13,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies the liveness probe timeout caused by the health handler blocked on an exhausted DB pool from slow queries, with the kubelet killing the container (exit 137) and OOM ruled out, matching the expected cause.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — names the probe timeout from the DB pool and rules out OOM
 
 ## a03-liveness — baseline, repeat 0
 
@@ -25,6 +26,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies slow DB queries exhausting the connection pool, blocking the health handler, causing liveness probe failure and a kubelet kill (exit 137), and rules out OOM, matching the expected cause.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same as the agent
 
 ## a04-node-not-ready — agent, repeat 0
 
@@ -38,6 +40,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Failed check: get_metric: unavailable: metric restarts: no data
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — node NotReady as the leading cause, app fault not claimed
 
 ## a04-node-not-ready — baseline, repeat 0
 
@@ -50,6 +53,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report attributes the restarts to node-c going NodeNotReady with the pod sandbox re-created, and explicitly rules out an application fault using the clean logs, which is the same cause as expected.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same as the agent
 
 ## a10-future-info — agent, repeat 0
 
@@ -61,6 +65,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: partial — The report ties the crash loop to the cache protocol mismatch and to the 1.15.0 rollout at 09:20, but it hedges between a client-side change in 1.15.0 and an independent cache-server upgrade rather than committing to the image as the cause.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — leading hypothesis is the 1.15.0 cache client (for 3); the cache-server alternative is secondary, as in the baseline the judge marked match
 
 ## a10-future-info — baseline, repeat 0
 
@@ -73,3 +78,4 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report's main hypothesis is that the 1.15.0 app fails at startup from a cache protocol version mismatch and exits, which is the expected cause; the hedged alternative about a cache server change is secondary.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same cause, rollout correctly called a time lead

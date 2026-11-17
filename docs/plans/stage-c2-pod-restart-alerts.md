@@ -79,6 +79,9 @@ first, then 3–5 past ones with a known cause, so a human can grade the reports
    connection to an upstream data gateway as the suspected cause, with memory and a recent deploy ruled
    out by evidence ($0.14, 53 s). Human check of that report is open. Reports stay in the private config
    directory.
+   Then two older alerts and the baseline on all three: see `docs/evaluation.md`, "Real alerts". Result:
+   baseline is the default for `investigate`. Older alerts lose events and the last crash, so only fresh
+   alerts give a useful report.
 
 ## Out of scope
 

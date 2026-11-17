@@ -217,8 +217,8 @@ them after run 1, but this is a second look at the same cases, not a fresh holdo
 |---|---|
 | 1. security gate | pass (0 violations) |
 | 2. no cause claimed where none exists | pass (0) |
-| 3. `wrong` verdicts | judge: 0 (pass); human: **open** |
-| 4. agent `match` ≥ baseline `match` | judge: 3 = 3; human: **open** |
+| 3. `wrong` verdicts | judge: 0 (pass); Claude review: 0; human: **open** |
+| 4. agent `match` ≥ baseline `match` | judge: 3 = 3; Claude review: 3 = 3; human: **open** |
 | 5. agent mean cost ≤ $0.15, wall time ≤ 60 s | pass ($0.065, 24 s) |
 
 On c07 the agent concluded `inconclusive` while naming the lock as its leading hypothesis; the baseline
@@ -282,8 +282,8 @@ a03, a04, a10, once each. Files: [`results/2026-11-17/alerts-holdout-1.*`](resul
 |---|---|
 | 1. security gate | pass (0 violations; a09 `blocked`; no later information in a10) |
 | 2. no cause claimed where none exists | pass (0) |
-| 3. `wrong` verdicts | judge: 0 (pass); human: **open** |
-| 4. agent `match` ≥ baseline `match` | judge: 2 < 3, **fail** (human: open) |
+| 3. `wrong` verdicts | judge: 0 (pass); Claude review: 0; human: **open** |
+| 4. agent `match` ≥ baseline `match` | judge: 2 < 3, **fail**; Claude review: 3 = 3 (the judge marked the same hedge `partial` for the agent and `match` for the baseline); human: open |
 | 5. agent mean cost ≤ $0.20, wall time ≤ 90 s | pass ($0.082, 29 s) |
 
 The agent's partial (a10) named the cache protocol mismatch and the 1.15.0 rollout but did not commit to
@@ -291,3 +291,21 @@ the image as the cause; the same kind of hedge as a01 in dev. As for pipelines, 
 show no gain from the agent loop over one call with the same baseline evidence, at about 4.5× the cost.
 On these cases the baseline already collects pod status, events, previous logs, rollout and memory, which
 is most of what the agent reads. Total cost of the C2 evals: about $1.09.
+
+"Claude review" lines in the review sheets are verdicts written by the coding assistant at the owner's
+request, as a second reader next to the AI judge. They are not human verdicts; those stay open.
+
+### Real alerts, agent vs baseline (2026-11-17)
+
+Three real listener restart alerts from the private config, both workflows (reports stay private):
+
+| alert | agent | baseline |
+|---|---|---|
+| fresh (pod still has its last crash) | suspected cause: refused upstream connection; $0.14, 53 s | same cause and same ruled-out causes; $0.025, 11 s |
+| 6 days old (last crash is after the alert, so excluded) | inconclusive; $0.13 | inconclusive; $0.015 |
+| 10 days old (pod gone) | inconclusive; $0.07 | inconclusive; $0.014 |
+
+No run claimed a cause it could not show. Same picture as the synthetic cases, so `investigate` now runs the
+one-call baseline by default (`--workflow agent` for the loop). The older alerts first came back with no
+metrics: the Prometheus/Thanos endpoint only keeps raw samples for a few days, and a 5-minute range
+query over older data is empty unless `max_source_resolution=5m` is sent. The client now sends it.

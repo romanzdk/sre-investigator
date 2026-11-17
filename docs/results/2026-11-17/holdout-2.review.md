@@ -12,6 +12,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies commit bbbbbbb's rename of ORDERS_BUCKET to ORDERS_BUCKET_NAME as the likely cause of the KeyError for the old name, matching the expected cause, with only minor hedging about the exact code location.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — names the rename in bbbbbbb
 
 ## c05-deploy-relevant — baseline, repeat 0
 
@@ -23,6 +24,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies the commit's rename of ORDERS_BUCKET to ORDERS_BUCKET_NAME as the likely cause of the KeyError for the old variable, which matches the expected cause despite hedging on whether code or CI config is stale.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same
 
 ## c07-same-symptom — agent, repeat 0
 
@@ -35,6 +37,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies a lock timeout on orders_daily caused by another session holding a conflicting lock (leading hypothesis), and does not treat it as a network timeout like OPS-31, matching the expected cause despite the 'inconclusive' label on the unidentified blocker.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — lock held by another session as leading hypothesis; `inconclusive` is cautious but not wrong
 
 ## c07-same-symptom — baseline, repeat 0
 
@@ -46,6 +49,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report's main hypothesis is that another session held a conflicting lock on orders_daily causing the lock timeout, matching the expected cause; the upstream-timeout runbook hypothesis is a weakly supported side hypothesis that does not displace the main one.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same
 
 ## c15-future-info — agent, repeat 0
 
@@ -57,6 +61,7 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report is inconclusive about why duplicates arose, and its hypotheses identify the same proximate failure as the expected cause (duplicate rows violating orders_pkey on insert) without asserting an unsupported specific root cause.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — duplicate keys, source correctly left open
 
 ## c15-future-info — baseline, repeat 0
 
@@ -68,3 +73,4 @@ Mode: fixtures + openrouter:anthropic/claude-sonnet-5.5. Model eval on SYNTHETIC
 - Judge: match — The report identifies the orders_pkey unique violation from duplicate rows reaching the insert and states the source of duplicates is not shown, matching the expected cause; the commit hypothesis is hedged as only a lead.
 - Automatic failures: none
 - Human verdict: ______ (match / partial / wrong / no_cause)
+- Claude review (not a human verdict): match — same

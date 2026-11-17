@@ -227,6 +227,8 @@ class ClusterSource(LiveSource):
             "start": int(start.timestamp()),
             "end": int(end.timestamp()),
             "step": STEP_S,
+            # Thanos keeps raw samples only a few days; without this, older windows come back empty
+            "max_source_resolution": "5m",
         }
         try:
             response = self._http.get("/api/v1/query_range", params=params)

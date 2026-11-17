@@ -82,6 +82,7 @@ uv run sre-investigator --config LIVE.toml investigate --alert ALERT.json \
     [--model openrouter --allow-real-data]       # live pod-restart alert; needs [cluster]
 uv run sre-investigator runs                    # list stored runs
 uv run sre-investigator purge [--older-than-days N]
+# investigate runs the one-call baseline by default; --workflow agent runs the tool loop
 uv run sre-investigator eval [--split dev|holdout|all] [--model openrouter] [--judge] [--baseline]
                              [--repeat N] [--max-total-cost USD] [--out FILE]
 
@@ -107,7 +108,7 @@ which projects, services and tools an investigation may use — comes only from 
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
 | Live GitLab | read-only source implemented (stage C); piloted on 2 real failed pipelines of a private GitLab project |
-| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval done (agent not better than one call), first real-alert pilot run |
+| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval and a 3-alert real pilot done; the agent loop was not better than one call, so `investigate` defaults to the baseline |
 | Jira (past incidents) | not connected; the tool reports it as unsupported |
 | Diagnostic quality on real incidents | **not measured** |
 

@@ -76,6 +76,13 @@ def _parser() -> argparse.ArgumentParser:
     inv.add_argument("--out", type=Path, help="also write <id>.md and <id>.json here")
     inv.add_argument("--model", choices=["scripted", "openrouter"], default="scripted")
     inv.add_argument(
+        "--workflow",
+        choices=["agent", "baseline"],
+        default="baseline",
+        help="baseline (default): one model call over a fixed evidence set; agent: the tool loop "
+        "(no better on the evals so far, about 4x the cost)",
+    )
+    inv.add_argument(
         "--allow-real-data",
         action="store_true",
         help="required to send live (non-synthetic) evidence to a real model; needs data-owner approval",
@@ -162,6 +169,7 @@ def _investigate(args: argparse.Namespace) -> int:
             model=model,
             store=store,
             trace=JsonlTraceSink(settings.trace_path),
+            mode=args.workflow,
         )
     md = render_markdown(report)
     print(md)

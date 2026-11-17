@@ -182,6 +182,7 @@ def test_metric_uses_get_with_a_fixed_template():
     query = req.url.params["query"]
     assert f'namespace="{NS}",pod="{POD}"' in query and "container_memory_working_set_bytes" in query
     assert req.url.params["start"] == str(int(start.timestamp()))
+    assert req.url.params["max_source_resolution"] == "5m"
 
 
 def test_metric_errors_and_empty_results():
