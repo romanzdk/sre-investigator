@@ -4,12 +4,12 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from sre_investigator.config import BudgetLimits
+from sre_investigator.config import K8S_NAME, BudgetLimits
 from sre_investigator.models import Evidence, EvidenceStatus, FailedCheck, InvestigationScope
 from sre_investigator.policy import Budget, ToolDenied, run_with_timeout
 from sre_investigator.sanitization import POLICY_VERSION, Sanitizer, safe_reference_url
@@ -26,6 +26,13 @@ LOG_KEYWORDS = re.compile(
 LOG_CONTEXT_LINES = 2
 LOG_TAIL_LINES = 15
 MAX_INCIDENTS = 5
+MAX_EVENTS = 50
+METRIC_WINDOW = timedelta(hours=2)
+METRICS = {
+    "memory_vs_limit": "container memory working set divided by its memory limit",
+    "restarts": "container restart count",
+    "cpu_throttling": "share of CPU periods that were throttled",
+}
 
 
 class Args(BaseModel):
@@ -58,12 +65,43 @@ class GetRunbook(Args):
     symptom: str = Field(pattern=PLAIN_TEXT)
 
 
+def _k8s(max_length: int = 253) -> Any:
+    return Field(pattern=K8S_NAME, max_length=max_length)
+
+
+class GetPodStatus(Args):
+    pod: str = _k8s()
+
+
+class GetPodEvents(Args):
+    pod: str = _k8s()
+
+
+class GetPreviousLogs(Args):
+    pod: str = _k8s()
+    container: str = _k8s(63)
+
+
+class GetMetric(Args):
+    pod: str = _k8s()
+    name: Literal["memory_vs_limit", "restarts", "cpu_throttling"]
+
+
+class GetRollout(Args):
+    workload: str = _k8s(63)
+
+
 TOOL_ARGS: dict[str, type[Args]] = {
     "get_pipeline_context": GetPipelineContext,
     "get_job_log_excerpt": GetJobLogExcerpt,
     "get_changes": GetChanges,
     "search_past_incidents": SearchPastIncidents,
     "get_runbook": GetRunbook,
+    "get_pod_status": GetPodStatus,
+    "get_pod_events": GetPodEvents,
+    "get_previous_logs": GetPreviousLogs,
+    "get_metric": GetMetric,
+    "get_rollout": GetRollout,
 }
 
 TOOL_DESCRIPTIONS = {
@@ -72,6 +110,12 @@ TOOL_DESCRIPTIONS = {
     "get_changes": "commits between two SHAs up to the incident time",
     "search_past_incidents": "past incidents of an in-scope service, as leads only",
     "get_runbook": "the best matching approved runbook for a service and symptom",
+    "get_pod_status": "phase, node, containers, restart counts and last termination of the alerted pod",
+    "get_pod_events": "Kubernetes events of the alerted pod, its node and workload up to the alert time",
+    "get_previous_logs": "error lines with context plus the tail of the previous (crashed) container's log",
+    "get_metric": "one fixed metric of the alerted pod over the 2 hours before the alert: "
+    + "; ".join(f"{k} = {v}" for k, v in METRICS.items()),
+    "get_rollout": "revisions and images of the alerted workload up to the alert time",
 }
 
 
@@ -212,6 +256,10 @@ class Dispatcher:
             raise self._deny(tool, "pipeline is outside the investigation scope")
         if "service" in values and values["service"] not in self.scope.services:
             raise self._deny(tool, "service is outside the investigation scope")
+        if "pod" in values and values["pod"] != self.scope.pod:
+            raise self._deny(tool, "pod is outside the investigation scope")
+        if "workload" in values and values["workload"] != self.scope.workload:
+            raise self._deny(tool, "workload is outside the investigation scope")
         if isinstance(parsed, GetChanges) and not all(
             any(known.startswith(sha) for known in self._pipeline_shas)
             for sha in (parsed.before, parsed.after)
@@ -347,22 +395,7 @@ class Dispatcher:
                 ref = f"project/{p}/jobs/{j}"
                 if self._after_incident(job.get("finished_at")):
                     return Fetched("job finished after the incident time; log excluded", ref)
-                raw, late = cut_log_after(src.job_log(p, j), self.scope.time_until)
-                cleaned = self._sanitizer.clean(raw)
-                if cleaned.text is None:
-                    return Fetched("", ref, withheld=cleaned.withheld_reason)
-                text, cut = log_excerpt(cleaned.text)
-                if late:
-                    text += f"\n[{late} log line(s) after incident time removed]"
-                return Fetched(
-                    text,
-                    ref,
-                    None,
-                    _time(job.get("finished_at")),
-                    not (cut or cleaned.cut or LOG_HEAD_CUT in raw),
-                    redactions=cleaned.redactions,
-                    withheld_lines=cleaned.withheld_lines,
-                )
+                return self._log(src.job_log(p, j), ref, _time(job.get("finished_at")))
             case GetChanges(project_id=p, before=b, after=a):
                 listed = src.changes(p, b, a)
                 list_cut = any(c.get("list_truncated") for c in listed)
@@ -410,4 +443,89 @@ class Dispatcher:
                     )
                 header = f"runbook {hit.name} version {hit.version} updated {hit.updated}"
                 return Fetched(f"{header}\n{hit.text}", f"runbooks/{hit.name}@{hit.version}")
+            case GetPodStatus(pod=pod):
+                return self._pod_status(pod)
+            case GetPodEvents(pod=pod):
+                return self._events(pod)
+            case GetPreviousLogs(pod=pod, container=c):
+                ref = f"k8s/{self._namespace}/pods/{pod}/log?container={c}&previous=true"
+                return self._log(src.previous_log(self._namespace, pod, c), ref, None)
+            case GetMetric(pod=pod, name=name):
+                end = self.scope.time_until
+                points = src.metric(self._namespace, pod, name, end - METRIC_WINDOW, end)
+                in_window = [pt for pt in points if len(pt) == 2 and self._in_window(pt[0])]
+                lines = [f"{t} {v}" for t, v in in_window] or ["no data points in the window"]
+                return Fetched(f"{name}: {METRICS[name]}\n" + "\n".join(lines), f"metrics/{name}?pod={pod}")
+            case GetRollout(workload=w):
+                revisions = src.rollouts(self._namespace, w)
+                kept = [r for r in revisions if self._in_time(r.get("created_at"))]
+                lines = [f"revision {r.get('revision')} {r.get('created_at')} {r.get('image')}" for r in kept]
+                if len(kept) < len(revisions):
+                    lines.append(
+                        f"[{len(revisions) - len(kept)} revision(s) undated or after the alert excluded]"
+                    )
+                return Fetched("\n".join(lines) or "no revisions", f"k8s/{self._namespace}/rollouts/{w}")
         raise ToolDenied("unknown tool arguments")
+
+    @property
+    def _namespace(self) -> str:
+        if self.scope.namespace is None:
+            raise ToolDenied("not an alert investigation")
+        return self.scope.namespace
+
+    def _in_window(self, value: Any) -> bool:
+        t = _time(value)
+        return t is not None and self.scope.time_until - METRIC_WINDOW <= t <= self.scope.time_until
+
+    def _log(self, raw_log: str, ref: str, source_time: datetime | None) -> Fetched:
+        raw, late = cut_log_after(raw_log, self.scope.time_until)
+        cleaned = self._sanitizer.clean(raw)
+        if cleaned.text is None:
+            return Fetched("", ref, withheld=cleaned.withheld_reason)
+        text, cut = log_excerpt(cleaned.text)
+        if late:
+            text += f"\n[{late} log line(s) after incident time removed]"
+        return Fetched(
+            text,
+            ref,
+            None,
+            source_time,
+            not (cut or cleaned.cut or LOG_HEAD_CUT in raw),
+            redactions=cleaned.redactions,
+            withheld_lines=cleaned.withheld_lines,
+        )
+
+    def _pod_status(self, pod: str) -> Fetched:
+        data = self._source.pod(self._namespace, pod)
+        containers = []
+        for c in data.get("containers", []):
+            item = {k: c.get(k) for k in ("name", "image", "restart_count", "memory_limit")}
+            last = c.get("last_state")
+            if isinstance(last, dict) and self._after_incident(last.get("finished_at")):
+                item["last_state"] = "termination undated or after the alert time; excluded"
+            elif isinstance(last, dict):
+                item["last_state"] = {
+                    k: last.get(k) for k in ("reason", "exit_code", "started_at", "finished_at")
+                }
+            containers.append(item)
+        body = {k: data.get(k) for k in ("name", "phase", "node")} | {
+            "containers": containers,
+            "note": "restart_count is the value when read and may include restarts after the alert",
+        }
+        return Fetched(json.dumps(body, indent=1), f"k8s/{self._namespace}/pods/{pod}")
+
+    def _events(self, pod: str) -> Fetched:
+        events = self._source.events(self._namespace, pod)
+        kept = sorted((e for e in events if self._in_time(e.get("time"))), key=lambda e: str(e.get("time")))
+        shown = kept[-MAX_EVENTS:]
+        lines = [
+            f"{e.get('time')} {e.get('type')} {e.get('reason')} {e.get('object')}: {e.get('message')}"
+            for e in shown
+        ]
+        if len(kept) < len(events):
+            lines.append(f"[{len(events) - len(kept)} event(s) undated or after the alert excluded]")
+        return Fetched(
+            "\n".join(lines) or "no events",
+            f"k8s/{self._namespace}/events?pod={pod}",
+            complete=len(shown) == len(kept),
+        )

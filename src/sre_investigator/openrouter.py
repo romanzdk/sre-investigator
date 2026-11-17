@@ -9,15 +9,21 @@ import httpx
 
 from sre_investigator.llm import ModelOutputError, Phase, Reply, load_prompt
 from sre_investigator.models import ModelView
+from sre_investigator.tools import METRICS
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-TOOL_ARG_TYPES: dict[str, dict[str, str]] = {
+TOOL_ARG_TYPES: dict[str, dict[str, Any]] = {
     "get_pipeline_context": {"project_id": "integer", "pipeline_id": "integer"},
     "get_job_log_excerpt": {"project_id": "integer", "job_id": "integer"},
     "get_changes": {"project_id": "integer", "before": "string", "after": "string"},
     "search_past_incidents": {"service": "string", "query": "string"},
     "get_runbook": {"service": "string", "symptom": "string"},
+    "get_pod_status": {"pod": "string"},
+    "get_pod_events": {"pod": "string"},
+    "get_previous_logs": {"pod": "string", "container": "string"},
+    "get_metric": {"pod": "string", "name": {"type": "string", "enum": list(METRICS)}},
+    "get_rollout": {"workload": "string"},
 }
 TEXT_LIMITS = {"summary": 1500, "next_step": 800, "statement": 500}
 
@@ -40,7 +46,7 @@ _ACTIONS = [_obj({"kind": {"type": "string", "enum": ["finish"]}})] + [
         {
             "kind": {"type": "string", "enum": ["check"]},
             "tool": {"type": "string", "enum": [tool]},
-            "args": _obj({name: {"type": t} for name, t in args.items()}),
+            "args": _obj({name: t if isinstance(t, dict) else {"type": t} for name, t in args.items()}),
         }
     )
     for tool, args in TOOL_ARG_TYPES.items()

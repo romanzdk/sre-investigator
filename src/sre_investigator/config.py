@@ -1,15 +1,14 @@
 import tomllib
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
-ALL_TOOLS = (
-    "get_pipeline_context",
-    "get_job_log_excerpt",
-    "get_changes",
-    "search_past_incidents",
-    "get_runbook",
-)
+PIPELINE_TOOLS = ("get_pipeline_context", "get_job_log_excerpt", "get_changes")
+SHARED_TOOLS = ("search_past_incidents", "get_runbook")
+ALERT_TOOLS = ("get_pod_status", "get_pod_events", "get_previous_logs", "get_metric", "get_rollout")
+ALL_TOOLS = PIPELINE_TOOLS + SHARED_TOOLS + ALERT_TOOLS
+K8S_NAME = r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"
 
 
 class InputError(ValueError):
@@ -50,6 +49,8 @@ class ModelConfig(Frozen):
 class ProjectConfig(Frozen):
     project_id: PositiveInt
     services: tuple[str, ...] = Field(min_length=1)
+    namespace: str | None = Field(default=None, pattern=K8S_NAME, max_length=63)
+    workloads: tuple[Annotated[str, Field(pattern=K8S_NAME, max_length=63)], ...] = ()
 
 
 class Settings(Frozen):

@@ -135,17 +135,18 @@ def test_reply_carries_its_own_cost_and_usage():
 
 
 def test_decide_schema_ties_arguments_to_the_tool():
+    from sre_investigator.config import ALL_TOOLS
     from sre_investigator.openrouter import DECISION_SCHEMA
 
     variants = DECISION_SCHEMA["properties"]["action"]["anyOf"]
     tools = {v["properties"]["tool"]["enum"][0] for v in variants if "tool" in v["properties"]}
-    assert tools == {
-        "get_pipeline_context",
-        "get_job_log_excerpt",
-        "get_changes",
-        "search_past_incidents",
-        "get_runbook",
-    }
+    assert tools == set(ALL_TOOLS)
+    metric = next(v for v in variants if v["properties"].get("tool", {}).get("enum") == ["get_metric"])
+    assert metric["properties"]["args"]["properties"]["name"]["enum"] == [
+        "memory_vs_limit",
+        "restarts",
+        "cpu_throttling",
+    ]
     runbook = next(v for v in variants if v["properties"].get("tool", {}).get("enum") == ["get_runbook"])
     assert set(runbook["properties"]["args"]["properties"]) == {"service", "symptom"}
 

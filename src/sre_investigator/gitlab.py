@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from sre_investigator.sources import LOG_HEAD_CUT, SourceUnavailable, SourceUnsupported
+from sre_investigator.sources import LOG_HEAD_CUT, NoCluster, SourceUnavailable, SourceUnsupported
 
 ZERO_SHA = "0" * 40
 MAX_PAGES = 10
@@ -31,7 +31,7 @@ def clean_trace(text: str) -> str:
     return "\n".join(lines)
 
 
-class GitLabSource:
+class GitLabSource(NoCluster):
     kind = "live"
 
     def __init__(

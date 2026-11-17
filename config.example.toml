@@ -4,8 +4,10 @@ db_path = "var/investigations.sqlite3"
 trace_path = "var/trace.jsonl"
 runbook_root = "runbooks"
 retention_days = 14
-# allowed_tools defaults to all five tools; list a subset to narrow it:
-# allowed_tools = ["get_pipeline_context", "get_job_log_excerpt", "get_changes", "search_past_incidents", "get_runbook"]
+# allowed_tools defaults to all tools; list a subset to narrow it. Pipeline runs use the pipeline tools,
+# alert runs the pod tools; get_runbook and search_past_incidents serve both:
+# allowed_tools = ["get_pipeline_context", "get_job_log_excerpt", "get_changes", "search_past_incidents",
+#   "get_runbook", "get_pod_status", "get_pod_events", "get_previous_logs", "get_metric", "get_rollout"]
 
 [budget]
 max_tool_calls = 10
@@ -45,6 +47,14 @@ services = ["orders-etl"]
 [projects.billing-sync]
 project_id = 102
 services = ["billing-sync"]
+
+# Pod-restart alerts (stage C2): an alert is in scope only if its namespace matches and its pod name
+# starts with one of the workloads followed by "-".
+[projects.orders-api]
+project_id = 103
+services = ["orders-api"]
+namespace = "orders--production"
+workloads = ["orders-api"]
 
 [pseudonymize_patterns]
 customer_id = "CUST-[0-9]{4,}"

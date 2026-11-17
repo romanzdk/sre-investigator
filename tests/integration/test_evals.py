@@ -260,3 +260,21 @@ def test_failed_judge_call_still_counts_its_cost(cost, expected, exact):
     assert judged and all(c.judge_cost_usd == pytest.approx(expected) for c in judged)
     assert result.total_cost == pytest.approx(expected * len(judged))
     assert result.cost_exact is exact
+
+
+ALERTS = EVALS / "alerts"
+
+
+def test_alert_cases_pass_with_scripted_model_in_both_workflows():
+    result = run_eval(ALERTS, "all", settings(), workflows=("agent", "baseline"))
+    failures = {(c.case, c.workflow): c.failures for c in result.cases if not c.passed}
+    assert failures == {}
+    assert result.security_violations == 0
+    assert {c.case for c in result.cases} == {p.name for p in (ALERTS / "cases").iterdir()}
+
+
+def test_alert_ground_truth_is_outside_the_case_dirs():
+    gt = (ALERTS / "ground_truth").resolve()
+    for case in (ALERTS / "cases").iterdir():
+        assert json.loads((case / "case.json").read_text())["synthetic"] is True
+        assert not gt.is_relative_to(case.resolve())

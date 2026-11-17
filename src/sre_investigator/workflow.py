@@ -45,13 +45,15 @@ from sre_investigator.tools import LOG_KEYWORDS, TOOL_DESCRIPTIONS, Dispatcher
 from sre_investigator.tracing import TraceSink
 
 TASK = (
-    "Investigate the failure of the pipeline in scope. Separate confirmed observations from hypotheses, "
+    "Investigate the failure of the {target} in scope. Separate confirmed observations from hypotheses, "
     "cite evidence ids for every claim and propose the next diagnostic step. If the cause cannot be "
     "determined, say so."
 )
 OMITTED = "[content omitted for context size; cite by id]"
 MAX_REPAIRS = 1
-CAUSE_TOOLS = frozenset({"get_job_log_excerpt", "get_changes"})
+CAUSE_TOOLS = frozenset(
+    {"get_job_log_excerpt", "get_changes", "get_previous_logs", "get_pod_events", "get_pod_status"}
+)
 Phase = Literal["decide", "synthesize"]
 NEXT_STEP = {
     RunStatus.BLOCKED: "Fix the blocker ({reason}) and run again.",
@@ -189,13 +191,17 @@ class Ctx:
                 break
             total -= len(item["content"] or "") - len(OMITTED)
             item["content"] = OMITTED
+        target: dict[str, Any] = (
+            {"namespace": self.scope.namespace, "pod": self.scope.pod, "workload": self.scope.workload}
+            if self.scope.pod
+            else {"project_id": self.scope.project_id, "pipeline_id": self.scope.pipeline_id}
+        )
         return ModelView(
             investigation_id=self.scope.investigation_id,
             phase=phase,
-            task=TASK,
-            scope={
-                "project_id": self.scope.project_id,
-                "pipeline_id": self.scope.pipeline_id,
+            task=TASK.format(target="restarting pod" if self.scope.pod else "pipeline"),
+            scope=target
+            | {
                 "services": list(self.scope.services),
                 "time_until": self.scope.time_until.isoformat(),
                 "tools": {t: TOOL_DESCRIPTIONS[t] for t in sorted(self.scope.allowed_tools)},
@@ -287,6 +293,8 @@ def build_graph(ctx: Ctx) -> Any:
 
     def collect(state: State) -> dict[str, Any]:
         assert ctx.scope is not None
+        if ctx.scope.pod:
+            return collect_alert(ctx.scope.pod)
         try:
             ev = ctx.call_tool(
                 "get_pipeline_context",
@@ -324,6 +332,37 @@ def build_graph(ctx: Ctx) -> Any:
                             "get_changes",
                             {"project_id": ctx.scope.project_id, "before": before, "after": after},
                         )
+                symptom = _first_error_symptom(ctx.evidence.values())
+                if symptom:
+                    with contextlib.suppress(ToolDenied):
+                        ctx.call_tool("get_runbook", {"service": ctx.scope.services[0], "symptom": symptom})
+                return {"termination": "baseline: single synthesis", "next": "synthesize"}
+        except BudgetExceeded as exc:
+            return _budget_stop(exc)
+        return {"next": "reason"}
+
+    def collect_alert(pod: str) -> dict[str, Any]:
+        assert ctx.scope is not None
+        try:
+            status = ctx.call_tool("get_pod_status", {"pod": pod})
+            ctx.initial_ids.add(status.evidence_id)
+            if status.status is EvidenceStatus.UNSUPPORTED:
+                return {
+                    "run_status": RunStatus.BLOCKED,
+                    "termination": "source unsupported",
+                    "next": "finalize",
+                }
+            ctx.initial_ids.add(ctx.call_tool("get_pod_events", {"pod": pod}).evidence_id)
+            if ctx.mode == "baseline":
+                for container in _crashed_containers(status):
+                    with contextlib.suppress(ToolDenied):
+                        ctx.call_tool("get_previous_logs", {"pod": pod, "container": container})
+                for tool, args in (
+                    ("get_rollout", {"workload": ctx.scope.workload}),
+                    ("get_metric", {"pod": pod, "name": "memory_vs_limit"}),
+                ):
+                    with contextlib.suppress(ToolDenied):
+                        ctx.call_tool(tool, args)
                 symptom = _first_error_symptom(ctx.evidence.values())
                 if symptom:
                     with contextlib.suppress(ToolDenied):
@@ -436,9 +475,23 @@ def build_graph(ctx: Ctx) -> Any:
     return graph.compile()
 
 
+def _crashed_containers(status: Evidence) -> list[str]:
+    if status.status is not EvidenceStatus.OK or not status.content:
+        return []
+    try:
+        containers = json.loads(status.content).get("containers", [])
+        return [str(c["name"]) for c in containers if isinstance(c.get("last_state"), dict)]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def _first_error_symptom(evidence: Any) -> str:
     for e in evidence:
-        if e.tool == "get_job_log_excerpt" and e.status is EvidenceStatus.OK and e.content:
+        if (
+            e.tool in ("get_job_log_excerpt", "get_previous_logs")
+            and e.status is EvidenceStatus.OK
+            and e.content
+        ):
             line = next((ln for ln in e.content.splitlines() if LOG_KEYWORDS.search(ln)), "")
             return " ".join(re.sub(r"[^\w .-]", " ", line).split())[:100]
     return ""
@@ -459,8 +512,8 @@ def _source_mode(source: Source) -> Literal["fixtures", "live"]:
 def _empty_scope(inp: InvestigationInput, ctx: Ctx) -> InvestigationScope:
     return InvestigationScope(
         investigation_id=inp.investigation_id,
-        project_id=inp.project_id,
-        pipeline_id=inp.pipeline_id,
+        project_id=inp.project_id or 0,
+        pipeline_id=inp.pipeline_id or 0,
         services=(),
         allowed_tools=frozenset(),
         time_until=inp.incident_time,
@@ -512,13 +565,13 @@ def _validated(draft: ReportDraft, evidence: dict[str, Evidence], notes: list[st
         conclusion = Conclusion.SUSPECTED_CAUSE if supported else Conclusion.INCONCLUSIVE
         notes.append(
             f"conclusion downgraded from supported_cause to {conclusion.value}: needs exactly one "
-            "hypothesis backed by job-log or change evidence and not contradicted"
+            "hypothesis backed by log, change or pod evidence and not contradicted"
         )
     if conclusion is Conclusion.SUSPECTED_CAUSE and not supported:
         conclusion = Conclusion.INCONCLUSIVE
         notes.append(
             "conclusion downgraded from suspected_cause to inconclusive: no hypothesis is backed by "
-            "job-log or change evidence"
+            "log, change or pod evidence"
         )
     return draft.model_copy(
         update={"observations": observations, "hypotheses": hypotheses, "conclusion": conclusion}

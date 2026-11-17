@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime
 from enum import StrEnum
@@ -5,7 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
-from sre_investigator.config import Settings
+from sre_investigator.config import ALERT_TOOLS, K8S_NAME, PIPELINE_TOOLS, SHARED_TOOLS, Settings
 
 
 class ScopeError(Exception):
@@ -40,12 +41,39 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AlertInput(BaseModel):
+    """An Alertmanager alert. Only labels and startsAt are used; annotation text never sets scope."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    labels: dict[str, str]
+    annotations: dict[str, str] = {}
+    startsAt: AwareDatetime
+
+
 class InvestigationInput(Strict):
     investigation_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
-    project_id: PositiveInt
-    pipeline_id: PositiveInt
+    project_id: PositiveInt | None = None
+    pipeline_id: PositiveInt | None = None
+    alert: AlertInput | None = None
     incident_time: AwareDatetime
     service: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _alert_time(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("alert"), dict) and "incident_time" not in data:
+            return data | {"incident_time": data["alert"].get("startsAt")}
+        return data
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Self:
+        pipeline = self.project_id is not None and self.pipeline_id is not None
+        if self.alert is not None and (self.project_id is not None or self.pipeline_id is not None):
+            raise ValueError("give either a pipeline or an alert, not both")
+        if self.alert is None and not pipeline:
+            raise ValueError("a pipeline investigation needs project_id and pipeline_id")
+        return self
 
 
 class InvestigationScope(Strict):
@@ -55,6 +83,9 @@ class InvestigationScope(Strict):
     project_id: int
     pipeline_id: int
     services: tuple[str, ...]
+    namespace: str | None = None
+    pod: str | None = None
+    workload: str | None = None
     allowed_tools: frozenset[str]
     time_until: datetime
     source_mode: Literal["fixtures", "live"]
@@ -68,6 +99,9 @@ def build_scope(
     source_mode: Literal["fixtures", "live"],
     model_mode: str,
 ) -> InvestigationScope:
+    if inp.alert is not None:
+        return _alert_scope(inp, inp.alert, settings, source_mode=source_mode, model_mode=model_mode)
+    assert inp.project_id is not None and inp.pipeline_id is not None
     project = settings.project(inp.project_id)
     if project is None:
         raise ScopeError(f"project {inp.project_id} is not in the configured scope")
@@ -78,7 +112,45 @@ def build_scope(
         project_id=inp.project_id,
         pipeline_id=inp.pipeline_id,
         services=project.services,
-        allowed_tools=frozenset(settings.allowed_tools),
+        allowed_tools=frozenset(settings.allowed_tools) & frozenset(PIPELINE_TOOLS + SHARED_TOOLS),
+        time_until=inp.incident_time,
+        source_mode=source_mode,
+        model_mode=model_mode,
+    )
+
+
+def _alert_scope(
+    inp: InvestigationInput,
+    alert: AlertInput,
+    settings: Settings,
+    *,
+    source_mode: Literal["fixtures", "live"],
+    model_mode: str,
+) -> InvestigationScope:
+    namespace, pod = alert.labels.get("namespace", ""), alert.labels.get("pod", "")
+    if not (re.fullmatch(K8S_NAME, namespace) and len(namespace) <= 63 and re.fullmatch(K8S_NAME, pod)):
+        raise ScopeError("alert has no valid namespace and pod labels")
+    matches = [
+        (workload, project)
+        for project in settings.projects.values()
+        if project.namespace == namespace
+        for workload in project.workloads
+        if pod.startswith(f"{workload}-")
+    ]
+    if not matches:
+        raise ScopeError(f"pod {pod!r} in namespace {namespace!r} is not in the configured scope")
+    workload, project = max(matches, key=lambda m: len(m[0]))
+    if inp.service is not None and inp.service not in project.services:
+        raise ScopeError(f"service {inp.service!r} is not configured for namespace {namespace!r}")
+    return InvestigationScope(
+        investigation_id=inp.investigation_id,
+        project_id=project.project_id,
+        pipeline_id=0,
+        services=project.services,
+        namespace=namespace,
+        pod=pod,
+        workload=workload,
+        allowed_tools=frozenset(settings.allowed_tools) & frozenset(ALERT_TOOLS + SHARED_TOOLS),
         time_until=inp.incident_time,
         source_mode=source_mode,
         model_mode=model_mode,

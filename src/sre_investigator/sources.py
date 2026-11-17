@@ -4,6 +4,7 @@ the eval baseline reads fixtures directly, outside the agent."""
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +29,35 @@ class Source(Protocol):
     def job_log(self, project_id: int, job_id: int) -> str: ...
     def changes(self, project_id: int, before: str, after: str) -> list[dict[str, Any]]: ...
     def incidents(self, service: str) -> list[dict[str, Any]]: ...
+    def pod(self, namespace: str, pod: str) -> dict[str, Any]: ...
+    def events(self, namespace: str, pod: str) -> list[dict[str, Any]]: ...
+    def previous_log(self, namespace: str, pod: str, container: str) -> str: ...
+    def metric(
+        self, namespace: str, pod: str, name: str, start: datetime, end: datetime
+    ) -> list[list[Any]]: ...
+    def rollouts(self, namespace: str, workload: str) -> list[dict[str, Any]]: ...
+
+
+class NoCluster:
+    """For sources without a Kubernetes / metrics backend."""
+
+    def _no_cluster(self) -> SourceUnsupported:
+        return SourceUnsupported("the Kubernetes and metrics sources are not connected yet")
+
+    def pod(self, namespace: str, pod: str) -> dict[str, Any]:
+        raise self._no_cluster()
+
+    def events(self, namespace: str, pod: str) -> list[dict[str, Any]]:
+        raise self._no_cluster()
+
+    def previous_log(self, namespace: str, pod: str, container: str) -> str:
+        raise self._no_cluster()
+
+    def metric(self, namespace: str, pod: str, name: str, start: datetime, end: datetime) -> list[list[Any]]:
+        raise self._no_cluster()
+
+    def rollouts(self, namespace: str, workload: str) -> list[dict[str, Any]]:
+        raise self._no_cluster()
 
 
 def _section(data: dict[str, Any], key: str) -> Any:
@@ -82,8 +112,40 @@ class FixtureSource:
     def incidents(self, service: str) -> list[dict[str, Any]]:
         return [i for i in _section(self._data, "incidents") if i.get("service") == service]
 
+    def _cluster(self, key: str) -> Any:
+        return _section(_section(self._data, "kubernetes"), key)
 
-class LiveSource:
+    def pod(self, namespace: str, pod: str) -> dict[str, Any]:
+        p: dict[str, Any] = self._cluster("pod")
+        if p.get("name") != pod or p.get("namespace") != namespace:
+            raise SourceUnavailable(f"pod {pod}: not found")
+        return p
+
+    def events(self, namespace: str, pod: str) -> list[dict[str, Any]]:
+        self.pod(namespace, pod)
+        return list(self._cluster("events"))
+
+    def previous_log(self, namespace: str, pod: str, container: str) -> str:
+        self.pod(namespace, pod)
+        log = self._cluster("previous_logs").get(container)
+        if not isinstance(log, str):
+            raise SourceUnavailable(f"previous log of container {container}: not available")
+        return log
+
+    def metric(self, namespace: str, pod: str, name: str, start: datetime, end: datetime) -> list[list[Any]]:
+        self.pod(namespace, pod)
+        points = _section(self._data, "metrics").get(name)
+        if not isinstance(points, list):
+            raise SourceUnavailable(f"metric {name}: no data")
+        return points
+
+    def rollouts(self, namespace: str, workload: str) -> list[dict[str, Any]]:
+        if self._cluster("pod").get("namespace") != namespace:
+            raise SourceUnavailable(f"workload {workload}: not found")
+        return list(self._cluster("rollouts"))
+
+
+class LiveSource(NoCluster):
     kind = "live"
 
     def _no(self) -> SourceUnsupported:

@@ -25,7 +25,8 @@ model call but everything around it:
   judge and a sheet for human review.
 
 > **Status.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
-> Sonnet 5.5 via OpenRouter on the synthetic cases only. Live GitLab/Jira access is not implemented.
+> Sonnet 5.5 via OpenRouter on the synthetic cases only. Stage C reads a live GitLab. Pod-restart alerts
+> (stage C2) run on synthetic fixtures only; Jira is not connected.
 > This is not a production SRE agent. See [Status](#status).
 
 ## Example
@@ -59,6 +60,7 @@ uv sync --frozen
 uv run pytest                                          # offline, network blocked in every test
 uv run sre-investigator investigate --case evals/cases/c01-schema-change
 uv run sre-investigator eval                           # scripted eval: a software test, no model calls
+uv run sre-investigator eval --root evals/alerts       # same for the pod-restart alert cases
 ```
 
 The default model is a **scripted test adapter** that replays a fixed script — it tests the software,
@@ -103,6 +105,7 @@ which projects, services and tools an investigation may use — comes only from 
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
 | Live GitLab | read-only source implemented (stage C); piloted on 2 real failed pipelines of a private GitLab project |
+| Pod-restart alerts | workflow, tools and 10 synthetic cases (`evals/alerts`); no live Kubernetes source yet |
 | Jira (past incidents) | not connected; the tool reports it as unsupported |
 | Diagnostic quality on real incidents | **not measured** |
 

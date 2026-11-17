@@ -65,14 +65,33 @@ CLI ──> InvestigationInput (validated)
 - **Report validation** (`workflow.finalize`): observations and supporting references that point to
   unknown, foreign or non-ok evidence are dropped with a note; unknown contradicting ids are dropped too,
   while non-ok contradicting ids are kept (conservative: they still block `supported_cause`).
-  Only job logs and changes can back a cause; pipeline context describes the symptom, and runbooks and
-  past incidents are leads. `supported_cause` needs exactly one hypothesis backed by job-log or change
-  evidence with nothing against it; otherwise it becomes `suspected_cause` (if some hypothesis has such
+  Only job logs, changes and (for alerts) pod status, pod events and previous container logs can back a
+  cause; pipeline context describes the symptom, metrics and rollouts are context, and runbooks and past
+  incidents are leads. `supported_cause` needs exactly one hypothesis backed by such evidence with
+  nothing against it; otherwise it becomes `suspected_cause` (if some hypothesis has such
   support) or `inconclusive`. `suspected_cause` also needs such support. All text goes through the sanitizer again, and the
   Markdown renderer escapes model text, folds newlines and defangs bare URLs (`https[:]//`, `www[.]`) so
   it cannot form links, images, tables or fake headings.
 - **Run status vs. conclusion** are separate: `completed | blocked | failed | budget_exceeded |
   cancelled` versus `supported_cause | suspected_cause | inconclusive | not_evaluated`.
+
+## Pod-restart alerts (stage C2, offline so far)
+
+The input can be an Alertmanager alert instead of a pipeline (`{"alert": {labels, startsAt}}`). Only the
+`namespace` and `pod` labels and `startsAt` are used; annotation text is ignored. `startsAt` is the time
+limit. The alert is in scope only if a configured project has that `namespace` and a `workloads` entry
+the pod name starts with (`<workload>-`); otherwise the run is `blocked`. An alert run gets only the pod
+tools plus `get_runbook` / `search_past_incidents`; a pipeline run never gets the pod tools.
+
+- `collect` reads `get_pod_status` and `get_pod_events`. The one-call baseline also reads the previous
+  logs of every container with a last termination, the rollout history and `memory_vs_limit`.
+- Tools only accept the alerted pod and its workload; the namespace always comes from the scope.
+  `get_metric` takes a template name (`memory_vs_limit`, `restarts`, `cpu_throttling`), never a query.
+- Time cut: events, revisions and a last termination dated after the alert (or undated) are excluded;
+  metric points outside the 2 hours before the alert are dropped; previous logs are cut like job logs.
+- Only the fixture source implements these calls. `GitLabSource` and `LiveSource` report them as
+  unsupported. The live Kubernetes / metrics source is the next step
+  ([plan](plans/stage-c2-pod-restart-alerts.md)).
 
 ## Budget
 
