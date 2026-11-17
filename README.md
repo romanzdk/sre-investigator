@@ -114,13 +114,92 @@ which projects, services and tools an investigation may use — comes only from 
 
 ## How it works
 
-```text
-CLI ─> validate (scope from config) ─> collect (pipeline + failed-job logs)
-                                          │
-                     ┌──── reason ⇄ check (bounded loop, tools via Dispatcher)
-                     ▼
-               synthesize (reserved call) ─> finalize (validate claims, output policy, store)
+### Components
+
+```mermaid
+flowchart LR
+    CLI["CLI<br/>investigate / eval"] --> CFG["Config<br/>projects, scope, budget"]
+    CLI --> WF["Workflow<br/>LangGraph state graph"]
+    WF --> D["Dispatcher<br/>allowlist, scope, time cut,<br/>budget, sanitizer"]
+    WF --> M["Model adapter"]
+    WF --> ST[("SQLite store<br/>runs, evidence, reports")]
+    WF --> TR[("JSONL trace")]
+    D --> FX["FixtureSource<br/>synthetic cases"]
+    D --> GL["GitLabSource<br/>GET only"]
+    D --> CL["ClusterSource"]
+    D --> RB["Runbooks<br/>local files"]
+    CL --> K8S["kubectl get --raw<br/>fixed paths"]
+    CL --> PROM["Prometheus / Thanos<br/>GET, fixed queries"]
+    M --> SM["ScriptedModel<br/>tests"]
+    M --> OR["OpenRouter<br/>ZDR, structured output"]
 ```
+
+### Workflow
+
+`investigate` runs the **baseline** by default: one model call over a fixed set of evidence.
+`--workflow agent` runs the tool loop instead.
+
+```mermaid
+flowchart TD
+    S([start]) --> V["validate<br/>scope from config only"]
+    V -- "outside config" --> F
+    V --> C["collect<br/>pipeline: context + failed job logs<br/>alert: pod status + events"]
+    C -- "baseline: + fixed extra evidence" --> SY
+    C -- agent --> R["reason<br/>model picks: check or finish"]
+    R -- "check tool + args" --> K["check<br/>Dispatcher runs one tool"]
+    K --> R
+    R -- "finish / budget / error" --> SY["synthesize<br/>one reserved model call"]
+    SY --> F["finalize<br/>check evidence ids, downgrade<br/>unsupported causes, store"]
+    F --> E([report])
+```
+
+### One tool call (agent mode)
+
+```mermaid
+sequenceDiagram
+    participant W as Workflow
+    participant M as Model (OpenRouter)
+    participant D as Dispatcher
+    participant S as Source
+    W->>M: decide(task, scope, evidence so far)
+    M-->>W: {"kind": "check", "tool": "get_previous_logs", "args": {...}}
+    W->>D: call(tool, args)
+    D->>D: allowlist, strict args, scope (pod/project), repeat check, budget
+    D->>S: read (timeout)
+    S-->>D: raw data
+    D->>D: cut after incident time, sanitize, truncate
+    D-->>W: Evidence (id, status, content)
+    W->>M: decide(... + new evidence)
+    M-->>W: {"kind": "finish"}
+    W->>M: synthesize(all evidence)
+    M-->>W: report draft
+    W->>W: validate claims against evidence ids
+```
+
+### Data flow and trust
+
+```mermaid
+flowchart TB
+    subgraph Inputs["Untrusted input"]
+        A["Alert / pipeline id"]
+        L["Logs, events, commits"]
+    end
+    subgraph Local["Local process"]
+        SC["Scope<br/>from config, not from input"]
+        SAN["Sanitizer<br/>secrets redacted, names pseudonymized"]
+        EV["Evidence envelopes"]
+        RP["Report + validation"]
+    end
+    A --> SC
+    L --> SAN --> EV
+    SC --> EV
+    EV -- "sanitized evidence only<br/>needs --allow-real-data for live data" --> LLM["OpenRouter model"]
+    LLM -- "JSON, checked against schema<br/>and evidence ids" --> RP
+    RP --> OUT["Markdown / JSON report<br/>SQLite store"]
+```
+
+The model never gets credentials, never writes queries, paths or URLs, and cannot widen the scope.
+Every source is read-only: GitLab GET, `kubectl get --raw` on fixed paths, Prometheus GET.
 
 Details: [architecture](docs/architecture.md) · [security](docs/security.md) ·
 [data policy](docs/data-policy.md) · [evaluation](docs/evaluation.md).
