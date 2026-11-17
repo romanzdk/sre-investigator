@@ -389,12 +389,13 @@ def build_graph(ctx: Ctx) -> Any:
         try:
             decision = Decision.model_validate(raw)
         except ValidationError as exc:
-            notes = [*state.notes, "invalid model output in decide phase"]
+            feedback = _feedback(exc, ctx.sanitizer)
+            notes = [*state.notes, f"invalid model output in decide phase ({'; '.join(feedback[:3])})"]
             if state.repairs < MAX_REPAIRS:
                 return {
                     "repairs": state.repairs + 1,
                     "notes": [*notes[:-1], notes[-1] + ", retried"],
-                    "feedback": _feedback(exc, ctx.sanitizer),
+                    "feedback": feedback,
                     "next": "reason",
                 }
             return {"notes": notes, "termination": "invalid model output", "next": "synthesize"}

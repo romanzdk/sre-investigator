@@ -2,7 +2,7 @@
 enters prompts, evidence, traces or reports."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import httpx
@@ -41,24 +41,32 @@ _STRINGS = {"type": "array", "items": {"type": "string"}}
 _OBSERVATION = _obj({"statement": {"type": "string"}, "evidence_ids": _STRINGS})
 _HYPOTHESIS = _obj({"statement": {"type": "string"}, "supporting": _STRINGS, "contradicting": _STRINGS})
 
-_ACTIONS = [_obj({"kind": {"type": "string", "enum": ["finish"]}})] + [
-    _obj(
+
+def decision_schema(tools: Iterable[str]) -> dict[str, Any]:
+    """Only the run's allowed tools: one schema with every tool compiles to a grammar the provider refuses."""
+    actions = [_obj({"kind": {"type": "string", "enum": ["finish"]}})] + [
+        _obj(
+            {
+                "kind": {"type": "string", "enum": ["check"]},
+                "tool": {"type": "string", "enum": [tool]},
+                "args": _obj(
+                    {n: t if isinstance(t, dict) else {"type": t} for n, t in TOOL_ARG_TYPES[tool].items()}
+                ),
+            }
+        )
+        for tool in sorted(tools)
+        if tool in TOOL_ARG_TYPES
+    ]
+    return _obj(
         {
-            "kind": {"type": "string", "enum": ["check"]},
-            "tool": {"type": "string", "enum": [tool]},
-            "args": _obj({name: t if isinstance(t, dict) else {"type": t} for name, t in args.items()}),
+            "action": {"anyOf": actions},
+            "observations": {"type": "array", "items": _OBSERVATION},
+            "hypotheses": {"type": "array", "items": _HYPOTHESIS},
+            "missing": _STRINGS,
         }
     )
-    for tool, args in TOOL_ARG_TYPES.items()
-]
-DECISION_SCHEMA = _obj(
-    {
-        "action": {"anyOf": _ACTIONS},
-        "observations": {"type": "array", "items": _OBSERVATION},
-        "hypotheses": {"type": "array", "items": _HYPOTHESIS},
-        "missing": _STRINGS,
-    }
-)
+
+
 REPORT_SCHEMA = _obj(
     {
         "summary": {"type": "string"},
@@ -72,7 +80,10 @@ REPORT_SCHEMA = _obj(
         "next_step": {"type": "string"},
     }
 )
-SCHEMAS: dict[str, dict[str, Any]] = {"decide": DECISION_SCHEMA, "synthesize": REPORT_SCHEMA}
+
+
+def _view_schema(view: ModelView) -> dict[str, Any]:
+    return decision_schema(view.scope.get("tools") or {})
 
 
 def _decision(raw: dict[str, Any]) -> dict[str, Any]:
@@ -127,13 +138,14 @@ class OpenRouterModel:
 
     def worst_case_cost(self, view: ModelView, max_output_tokens: int, phase: Phase) -> float:
         """Upper bound: no tokenizer emits more tokens than UTF-8 bytes; output is capped by max_tokens."""
-        sent = load_prompt() + view.model_dump_json() + json.dumps(SCHEMAS[phase])
+        schema = REPORT_SCHEMA if phase == "synthesize" else _view_schema(view)
+        sent = load_prompt() + view.model_dump_json() + json.dumps(schema)
         input_tokens = len(sent.encode()) + 200
         return (input_tokens * self._price_in + max_output_tokens * self._price_out) / 1e6
 
     def decide(self, view: ModelView, max_output_tokens: int) -> Reply:
         reply = self.complete_json(
-            load_prompt(), view.model_dump_json(), "decision", DECISION_SCHEMA, max_output_tokens
+            load_prompt(), view.model_dump_json(), "decision", _view_schema(view), max_output_tokens
         )
         return Reply(_trim(_decision(reply.output)), reply.usage, reply.cost)
 

@@ -16,7 +16,7 @@ from sre_investigator.sanitization import POLICY_VERSION, Sanitizer, safe_refere
 from sre_investigator.sources import LOG_HEAD_CUT, RunbookStore, Source, SourceUnavailable, SourceUnsupported
 
 SHA = r"^[0-9a-f]{7,40}$"
-PLAIN_TEXT = r"^[\w .-]{1,100}$"
+PLAIN_TEXT = r"^[\w .,:;()'/-]{1,200}$"
 SERVICE = r"^[a-z0-9][a-z0-9-]{0,62}$"
 LOG_KEYWORDS = re.compile(
     r"error|exception|fatal|failed|failure|traceback|denied|forbidden|timeout|timed out|killed|"

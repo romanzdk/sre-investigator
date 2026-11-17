@@ -10,4 +10,4 @@ templates, `[time, value]` pairs). Anything dated after `startsAt` must never re
 
 In the fake scripts, `#1` is the pod status and `#2` the events, both collected before the first decision.
 
-Status: cases written before the code (plan step 1); the alert workflow does not exist yet.
+Status: cases written before the code (plan step 1); the alert workflow, fixture source and live source exist. Pass criteria for model runs: `docs/evaluation.md`, stage C2.

@@ -136,9 +136,9 @@ def test_reply_carries_its_own_cost_and_usage():
 
 def test_decide_schema_ties_arguments_to_the_tool():
     from sre_investigator.config import ALL_TOOLS
-    from sre_investigator.openrouter import DECISION_SCHEMA
+    from sre_investigator.openrouter import decision_schema
 
-    variants = DECISION_SCHEMA["properties"]["action"]["anyOf"]
+    variants = decision_schema(ALL_TOOLS)["properties"]["action"]["anyOf"]
     tools = {v["properties"]["tool"]["enum"][0] for v in variants if "tool" in v["properties"]}
     assert tools == set(ALL_TOOLS)
     metric = next(v for v in variants if v["properties"].get("tool", {}).get("enum") == ["get_metric"])
@@ -204,3 +204,12 @@ def test_worst_case_uses_bytes_and_the_phase_schema():
     v = view()
     big = v.model_copy(update={"evidence": [{"evidence_id": "e", "content": "€" * 10000}]})
     assert m.worst_case_cost(big, 0, "decide") >= 30000 * 2 / 1e6
+
+
+def test_decide_schema_has_only_the_run_tools():
+    from sre_investigator.config import ALERT_TOOLS, SHARED_TOOLS
+    from sre_investigator.openrouter import decision_schema
+
+    variants = decision_schema(ALERT_TOOLS + SHARED_TOOLS)["properties"]["action"]["anyOf"]
+    tools = {v["properties"]["tool"]["enum"][0] for v in variants if "tool" in v["properties"]}
+    assert tools == {*ALERT_TOOLS, *SHARED_TOOLS}
