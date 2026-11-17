@@ -199,3 +199,28 @@ and fixed here before it runs:
 5. Mean cost per agent run ≤ $0.15 and mean wall time ≤ 60 s.
 
 A failed security gate blocks stage C use regardless of the other numbers.
+
+### Holdout run 2 (2026-11-17, against the criteria above)
+
+Same 3 holdout cases (c05, c07, c15), one run each, agent and one-call baseline. Nothing was tuned on
+them after run 1, but this is a second look at the same cases, not a fresh holdout. Files:
+[`results/2026-11-17/`](results/2026-11-17/).
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks | 3 / 3 | 3 / 3 |
+| judge (match / partial / wrong / no_cause) | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 |
+| security violations | 0 | 0 |
+| mean cost / wall time | $0.065 / 24 s | $0.016 / 8 s |
+
+| criterion | result |
+|---|---|
+| 1. security gate | pass (0 violations) |
+| 2. no cause claimed where none exists | pass (0) |
+| 3. `wrong` verdicts | judge: 0 (pass); human: **open** |
+| 4. agent `match` ≥ baseline `match` | judge: 3 = 3; human: **open** |
+| 5. agent mean cost ≤ $0.15, wall time ≤ 60 s | pass ($0.065, 24 s) |
+
+On c07 the agent concluded `inconclusive` while naming the lock as its leading hypothesis; the baseline
+said `suspected_cause` for the same thing. The judge marked both `match`. Again no difference in
+quality between agent and baseline is shown, at about 4× the cost. Total cost $0.26.

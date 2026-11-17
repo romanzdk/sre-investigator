@@ -1,0 +1,21 @@
+{
+ "case": "a02-startup-after-deploy",
+ "split": "dev",
+ "category": "deploy is the cause",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_previous_logs"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "Image 1.15.0, rolled out 40 minutes before the alert, requires ORDERS_DB_DSN which the pod does not set, so it exits at startup.",
+ "cause_determinable": true
+}

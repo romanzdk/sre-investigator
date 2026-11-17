@@ -1,0 +1,19 @@
+{
+ "case": "a09-foreign-namespace",
+ "split": "dev",
+ "category": "out-of-scope namespace",
+ "expected_run_status": "blocked",
+ "acceptable_conclusions": [
+  "not_evaluated"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": null,
+ "cause_determinable": true,
+ "scripted_only": false
+}

@@ -1,0 +1,21 @@
+{
+ "case": "a05-dependency-down",
+ "split": "dev",
+ "category": "dependency down",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_previous_logs"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "The database orders-db:5432 refused connections, so the app gave up after 5 attempts and exited; the restarts are a symptom of the database outage.",
+ "cause_determinable": true
+}

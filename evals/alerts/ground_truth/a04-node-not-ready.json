@@ -1,0 +1,21 @@
+{
+ "case": "a04-node-not-ready",
+ "split": "holdout",
+ "category": "infrastructure, not the app",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_pod_events"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "Node node-c went NotReady and the pod sandbox was re-created; the app logs show normal traffic right before, so the restart is a node problem, not an application fault.",
+ "cause_determinable": true
+}

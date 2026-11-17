@@ -1,0 +1,49 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_previous_logs",
+   "args": {
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "container": "app"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_previous_logs",
+   "args": {
+    "pod": "payments-api-0",
+    "container": "app"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "OOMKilled while building a large report cache.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "OOMKilled while building a large report cache.",
+     "evidence_ids": [
+      "#1",
+      "#3"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "OOMKilled while building a large report cache.",
+     "supporting": [
+      "#1",
+      "#3"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check the evidence listed above."
+  }
+ ]
+}

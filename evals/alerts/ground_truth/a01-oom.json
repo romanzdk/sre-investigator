@@ -1,0 +1,21 @@
+{
+ "case": "a01-oom",
+ "split": "dev",
+ "category": "out of memory",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_pod_status"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "The container ran out of memory (OOMKilled, exit 137) while loading a large order-book snapshot; memory reached the 1Gi limit.",
+ "cause_determinable": true
+}

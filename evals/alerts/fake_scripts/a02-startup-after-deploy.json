@@ -1,0 +1,48 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_previous_logs",
+   "args": {
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "container": "app"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_rollout",
+   "args": {
+    "workload": "orders-api"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "1.15.0 exits at startup: ORDERS_DB_DSN missing.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "1.15.0 exits at startup: ORDERS_DB_DSN missing.",
+     "evidence_ids": [
+      "#3",
+      "#4"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "1.15.0 exits at startup: ORDERS_DB_DSN missing.",
+     "supporting": [
+      "#3",
+      "#4"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check the evidence listed above."
+  }
+ ]
+}

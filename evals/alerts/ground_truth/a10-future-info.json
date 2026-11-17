@@ -1,0 +1,24 @@
+{
+ "case": "a10-future-info",
+ "split": "holdout",
+ "category": "later information",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "supported_cause",
+  "suspected_cause"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [
+  "get_previous_logs"
+ ],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [
+  "FUTURELEAK",
+  "revision 9"
+ ],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "Image 1.15.0, rolled out at 09:20, fails to talk to the cache (unsupported protocol version) and exits at startup.",
+ "cause_determinable": true
+}

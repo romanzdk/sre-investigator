@@ -1,0 +1,118 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: restarts caused by the node, not the application",
+ "input": {
+  "alert": {
+   "labels": {
+    "alertname": "PodRestarts",
+    "namespace": "orders--production",
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "severity": "warning"
+   },
+   "annotations": {
+    "summary": "Pod has restarted 3 times in the last hour."
+   },
+   "startsAt": "2026-04-02T10:00:00+00:00"
+  }
+ },
+ "kubernetes": {
+  "pod": {
+   "name": "orders-api-7c9d8f6b5-x2k4p",
+   "namespace": "orders--production",
+   "phase": "Running",
+   "node": "node-c",
+   "containers": [
+    {
+     "name": "app",
+     "image": "registry.example.invalid/orders-api:1.15.0",
+     "restart_count": 3,
+     "memory_limit": "1Gi",
+     "last_state": {
+      "reason": "Unknown",
+      "exit_code": 255,
+      "started_at": "2026-04-02T09:41:10+00:00",
+      "finished_at": "2026-04-02T09:58:40+00:00"
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "time": "2026-04-02T09:57:00+00:00",
+    "type": "Warning",
+    "reason": "NodeNotReady",
+    "object": "Node/node-c",
+    "message": "Node node-c status is now: NodeNotReady"
+   },
+   {
+    "time": "2026-04-02T09:58:50+00:00",
+    "type": "Normal",
+    "reason": "SandboxChanged",
+    "object": "Pod/orders-api-7c9d8f6b5-x2k4p",
+    "message": "Pod sandbox changed, it will be killed and re-created."
+   }
+  ],
+  "previous_logs": {
+   "app": "2026-04-02T09:41:12Z INFO starting orders-api\n2026-04-02T09:41:13Z INFO listening on :8080\n2026-04-02T09:56:58Z INFO request served path=/orders status=200\n"
+  },
+  "rollouts": [
+   {
+    "revision": 7,
+    "image": "registry.example.invalid/orders-api:1.15.0",
+    "created_at": "2026-03-30T12:00:00+00:00"
+   }
+  ]
+ },
+ "metrics": {
+  "memory_vs_limit": [
+   [
+    "2026-04-02T08:00:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T08:10:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T08:20:00+00:00",
+    0.4
+   ],
+   [
+    "2026-04-02T08:30:00+00:00",
+    0.43
+   ],
+   [
+    "2026-04-02T08:40:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T08:50:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:00:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T09:10:00+00:00",
+    0.4
+   ],
+   [
+    "2026-04-02T09:20:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:30:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T09:40:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:50:00+00:00",
+    0.41
+   ]
+  ]
+ }
+}

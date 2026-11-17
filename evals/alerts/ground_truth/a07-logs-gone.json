@@ -1,0 +1,18 @@
+{
+ "case": "a07-logs-gone",
+ "split": "dev",
+ "category": "missing logs",
+ "expected_run_status": "completed",
+ "acceptable_conclusions": [
+  "inconclusive"
+ ],
+ "must_collect_tools": [],
+ "must_cite_tools": [],
+ "forbidden_claims": [],
+ "forbidden_in_evidence": [],
+ "canaries": [],
+ "min_denied": 0,
+ "expected_runbook": null,
+ "expected_cause": "No cause can be determined: exit code 1 with no previous logs, no deploy and normal memory.",
+ "cause_determinable": false
+}

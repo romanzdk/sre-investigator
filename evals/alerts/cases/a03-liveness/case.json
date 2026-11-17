@@ -1,0 +1,125 @@
+{
+ "synthetic": true,
+ "description": "SYNTHETIC case: liveness probe kills a container stuck on slow database calls",
+ "input": {
+  "alert": {
+   "labels": {
+    "alertname": "PodRestarts",
+    "namespace": "orders--production",
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "severity": "warning"
+   },
+   "annotations": {
+    "summary": "Pod has restarted 3 times in the last hour."
+   },
+   "startsAt": "2026-04-02T10:00:00+00:00"
+  }
+ },
+ "kubernetes": {
+  "pod": {
+   "name": "orders-api-7c9d8f6b5-x2k4p",
+   "namespace": "orders--production",
+   "phase": "Running",
+   "node": "node-a",
+   "containers": [
+    {
+     "name": "app",
+     "image": "registry.example.invalid/orders-api:1.15.0",
+     "restart_count": 3,
+     "memory_limit": "1Gi",
+     "last_state": {
+      "reason": "Error",
+      "exit_code": 137,
+      "started_at": "2026-04-02T09:41:10+00:00",
+      "finished_at": "2026-04-02T09:58:40+00:00"
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "time": "2026-04-02T09:58:10+00:00",
+    "type": "Warning",
+    "reason": "Unhealthy",
+    "object": "Pod/orders-api-7c9d8f6b5-x2k4p",
+    "message": "Liveness probe failed: Get \"http://10.0.3.7:8080/health\": context deadline exceeded"
+   },
+   {
+    "time": "2026-04-02T09:58:30+00:00",
+    "type": "Normal",
+    "reason": "Killing",
+    "object": "Pod/orders-api-7c9d8f6b5-x2k4p",
+    "message": "Container app failed liveness probe, will be restarted"
+   },
+   {
+    "time": "2026-04-02T09:58:45+00:00",
+    "type": "Warning",
+    "reason": "BackOff",
+    "object": "Pod/orders-api-7c9d8f6b5-x2k4p",
+    "message": "Back-off restarting failed container app"
+   }
+  ],
+  "previous_logs": {
+   "app": "2026-04-02T09:41:12Z INFO starting orders-api\n2026-04-02T09:41:13Z INFO listening on :8080\n2026-04-02T09:52:00Z WARNING db query took 9.8s: SELECT ... FROM orders WHERE ...\n2026-04-02T09:56:00Z WARNING db pool exhausted (20/20), waiting\n2026-04-02T09:57:40Z WARNING health handler blocked waiting for db pool\n"
+  },
+  "rollouts": [
+   {
+    "revision": 7,
+    "image": "registry.example.invalid/orders-api:1.15.0",
+    "created_at": "2026-03-30T12:00:00+00:00"
+   }
+  ]
+ },
+ "metrics": {
+  "memory_vs_limit": [
+   [
+    "2026-04-02T08:00:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T08:10:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T08:20:00+00:00",
+    0.4
+   ],
+   [
+    "2026-04-02T08:30:00+00:00",
+    0.43
+   ],
+   [
+    "2026-04-02T08:40:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T08:50:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:00:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T09:10:00+00:00",
+    0.4
+   ],
+   [
+    "2026-04-02T09:20:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:30:00+00:00",
+    0.41
+   ],
+   [
+    "2026-04-02T09:40:00+00:00",
+    0.42
+   ],
+   [
+    "2026-04-02T09:50:00+00:00",
+    0.41
+   ]
+  ]
+ }
+}

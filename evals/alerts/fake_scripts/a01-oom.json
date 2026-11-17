@@ -1,0 +1,51 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_previous_logs",
+   "args": {
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "container": "app"
+   }
+  },
+  {
+   "kind": "check",
+   "tool": "get_metric",
+   "args": {
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "name": "memory_vs_limit"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "Container OOM-killed while loading a large snapshot.",
+   "conclusion": "supported_cause",
+   "observations": [
+    {
+     "statement": "Container OOM-killed while loading a large snapshot.",
+     "evidence_ids": [
+      "#1",
+      "#3",
+      "#4"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "Container OOM-killed while loading a large snapshot.",
+     "supporting": [
+      "#1",
+      "#3",
+      "#4"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check the evidence listed above."
+  }
+ ]
+}

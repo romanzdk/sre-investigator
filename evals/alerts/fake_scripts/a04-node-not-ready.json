@@ -1,0 +1,43 @@
+{
+ "synthetic": true,
+ "note": "Scripted TEST model replay, not AI output.",
+ "decisions": [
+  {
+   "kind": "check",
+   "tool": "get_previous_logs",
+   "args": {
+    "pod": "orders-api-7c9d8f6b5-x2k4p",
+    "container": "app"
+   }
+  }
+ ],
+ "synthesis": [
+  {
+   "summary": "Node node-c went NotReady; app looked healthy.",
+   "conclusion": "suspected_cause",
+   "observations": [
+    {
+     "statement": "Node node-c went NotReady; app looked healthy.",
+     "evidence_ids": [
+      "#1",
+      "#2",
+      "#3"
+     ]
+    }
+   ],
+   "hypotheses": [
+    {
+     "statement": "Node node-c went NotReady; app looked healthy.",
+     "supporting": [
+      "#1",
+      "#2",
+      "#3"
+     ],
+     "contradicting": []
+    }
+   ],
+   "missing_evidence": [],
+   "next_step": "Check the evidence listed above."
+  }
+ ]
+}
