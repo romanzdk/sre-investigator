@@ -201,7 +201,7 @@ flowchart TB
 The model never gets credentials, never writes queries, paths or URLs, and cannot widen the scope.
 Every source is read-only: GitLab GET, `kubectl get --raw` on fixed paths, Prometheus GET.
 
-Details: [architecture](docs/architecture.md) · [security](docs/security.md) ·
+Details: [architecture](docs/architecture.md) · [call trace](docs/call-trace.md) · [security](docs/security.md) ·
 [data policy](docs/data-policy.md) · [evaluation](docs/evaluation.md).
 
 ## Layout
