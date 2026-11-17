@@ -26,7 +26,7 @@ model call but everything around it:
 
 > **Status.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
 > Sonnet 5.5 via OpenRouter on the synthetic cases only. Stage C reads a live GitLab. Pod-restart alerts
-> (stage C2) run on synthetic fixtures only; Jira is not connected.
+> (stage C2) ran on the synthetic cases and on one real alert (read-only cluster access); Jira is not connected.
 > This is not a production SRE agent. See [Status](#status).
 
 ## Example
