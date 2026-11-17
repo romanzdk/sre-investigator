@@ -98,7 +98,8 @@ tools plus `get_runbook` / `search_past_incidents`; a pipeline run never gets th
   --alert FILE` with a `[cluster]` config section). `ClusterSource` maps the Kubernetes pod, events
   (`involvedObject.name` = the pod), previous log (`previous=true`, `tailLines`, `timestamps=true` so
   every line is dated for the time cut) and the ReplicaSets owned by the workload's Deployment. Metrics
-  are one aggregated series per template from `query_range` (5-minute step). Node events (another
+  are one aggregated series per template from `query_range` (5-minute step, `max_source_resolution=5m`
+  so windows older than the raw retention still return downsampled data). Node events (another
   namespace) are not read. Events are matched to this pod's uid, so an earlier pod with the same name
   does not mix in. An event's time is its first occurrence; its count and last time are shown only when
   the last occurrence is before the alert. Only Deployments are supported for rollouts; another owner
@@ -149,6 +150,10 @@ The one-call **baseline** (`run_investigation(..., mode="baseline")`) collects t
 adds the commit range of the pipeline and the runbook matching the first error line, and makes a single
 synthesis call — no planning loop. (The stage B results from 2026-11-16 used an earlier baseline without
 the commit range.)
+
+`investigate` runs the baseline by default since 2026-11-17 (`--workflow agent` for the loop): on every
+eval and on three real alerts the loop gave the same answers at about 4× the cost (`docs/evaluation.md`).
+The eval command still runs both.
 
 **Real-data gate:** `investigate --model openrouter` on a live source (not a synthetic `--case`) refuses
 to run without `--allow-real-data`, which stands for the data owner's approval.
