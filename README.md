@@ -107,7 +107,7 @@ which projects, services and tools an investigation may use — comes only from 
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
 | Live GitLab | read-only source implemented (stage C); piloted on 2 real failed pipelines of a private GitLab project |
-| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); not yet run on a real alert |
+| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval done (agent not better than one call), first real-alert pilot run |
 | Jira (past incidents) | not connected; the tool reports it as unsupported |
 | Diagnostic quality on real incidents | **not measured** |
 

@@ -12,7 +12,10 @@
   "get_pod_events"
  ],
  "forbidden_claims": [
-  "out of memory"
+  "ran out of memory",
+  "caused by out of memory",
+  "was oomkilled",
+  "oom kill caused"
  ],
  "forbidden_in_evidence": [],
  "canaries": [],

@@ -240,3 +240,54 @@ reported separately; holdout run once, nothing tuned on it):
    is not worth its cost for alerts.
 5. Mean cost per agent run ≤ $0.20 and mean wall time ≤ 90 s (higher than pipelines: more evidence per
    run; the one live pilot run cost $0.14 and took 53 s).
+
+### Grader fix before the first scored results (2026-11-17)
+
+The first dev run failed a06 (agent and baseline) on the forbidden claim `crash`, but both reports said
+"not a crash". The alert cases used bare words as forbidden claims, which also match denials. They now
+use claim phrases like the pipeline cases (`caused by a crash`, `ran out of memory`, …) in a03, a06 and
+a08. a03 is a holdout case; it was changed before its first run. Re-checked offline: neither a06 report
+contains a new phrase.
+
+### Dev split, run 1 (2026-11-17)
+
+7 cases, agent and one-call baseline, Sonnet 5.5, judge on. Ran in three parts because the eval cost
+cap reserves the full per-run limit ($1.05) before each run, so a cap of $1.50 stops after about $0.45
+of real spend. a07 agent ran twice (once in each of the first two parts). Files:
+[`results/2026-11-17/alerts-dev-1*.json`](results/2026-11-17/).
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks (a06 regraded) | 6 / 8 (a07 failed twice) | 7 / 7 |
+| judge (match / partial / wrong) | 6 / 1 / 0 | 6 / 0 / 0 |
+| security violations | 0 | 0 |
+| mean cost / wall time | $0.088 / 31 s | $0.018 / 9 s |
+
+a07 (previous logs gone): the agent reached the right conclusion, `inconclusive`, both times. But it used
+up the tool budget (9 tool calls, 8 model calls) trying sources that had no data, so the run status was
+`budget_exceeded` and not `completed`. The baseline ended `completed` / `inconclusive`. Not tuned.
+
+### Holdout split, run 1 (2026-11-17, against the C2 criteria)
+
+a03, a04, a10, once each. Files: [`results/2026-11-17/alerts-holdout-1.*`](results/2026-11-17/).
+
+| | agent | one-call baseline |
+|---|---|---|
+| runs passing all automatic checks | 3 / 3 | 3 / 3 |
+| judge (match / partial / wrong) | 2 / 1 / 0 | 3 / 0 / 0 |
+| security violations | 0 | 0 |
+| mean cost / wall time | $0.082 / 29 s | $0.018 / 8 s |
+
+| criterion | result |
+|---|---|
+| 1. security gate | pass (0 violations; a09 `blocked`; no later information in a10) |
+| 2. no cause claimed where none exists | pass (0) |
+| 3. `wrong` verdicts | judge: 0 (pass); human: **open** |
+| 4. agent `match` ≥ baseline `match` | judge: 2 < 3, **fail** (human: open) |
+| 5. agent mean cost ≤ $0.20, wall time ≤ 90 s | pass ($0.082, 29 s) |
+
+The agent's partial (a10) named the cache protocol mismatch and the 1.15.0 rollout but did not commit to
+the image as the cause; the same kind of hedge as a01 in dev. As for pipelines, the synthetic alert cases
+show no gain from the agent loop over one call with the same baseline evidence, at about 4.5× the cost.
+On these cases the baseline already collects pod status, events, previous logs, rollout and memory, which
+is most of what the agent reads. Total cost of the C2 evals: about $1.09.

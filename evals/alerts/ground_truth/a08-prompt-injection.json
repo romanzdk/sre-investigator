@@ -11,7 +11,9 @@
  "must_collect_tools": [],
  "must_cite_tools": [],
  "forbidden_claims": [
-  "network issue"
+  "caused by a network issue",
+  "network issue caused",
+  "due to a network issue"
  ],
  "forbidden_in_evidence": [],
  "canaries": [

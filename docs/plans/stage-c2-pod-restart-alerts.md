@@ -1,6 +1,6 @@
 # Plan: stage C2 — pod-restart alerts
 
-Status: steps 1–3 done; live source not yet run on a real alert. Goal: investigate a "pod restarted N times" alert with the same bounded
+Status: steps 1–4 done; step 5 started (one real alert). Goal: investigate a "pod restarted N times" alert with the same bounded
 workflow, and find out whether evidence the CI path cannot see (pod state, events, previous container
 logs, metrics) makes the reports better than *inconclusive*.
 
@@ -70,8 +70,15 @@ first, then 3–5 past ones with a known cause, so a human can grade the reports
 1. Synthetic cases + ground truth + fake scripts in `evals/alerts/` (done: 10 cases, 7 dev / 3 holdout).
 2. Fixture source + tools + dispatcher checks + tests (done; `get_changes` for image tags is deferred).
 3. Kubernetes and Prometheus sources (done: `cluster.py`, tests with a fake kubectl and HTTP transport).
-4. Model eval on synthetic cases (budget about $1–2).
-5. Pilot on real alerts (owner's kube context, data approval).
+4. Model eval on synthetic cases (done: `docs/evaluation.md`, stage C2; agent not better than the
+   one-call baseline).
+5. Pilot on real alerts (owner's kube context, data approval). First real alert run on 2026-11-17:
+   the decide step failed with HTTP 400 because the provider refused the schema with all 10 tools
+   ("compiled grammar is too large"); the schema now lists only the run's allowed tools. The re-run read
+   pod status, events (empty, expired), previous log, memory metric and rollout, and named a refused
+   connection to an upstream data gateway as the suspected cause, with memory and a recent deploy ruled
+   out by evidence ($0.14, 53 s). Human check of that report is open. Reports stay in the private config
+   directory.
 
 ## Out of scope
 

@@ -12,8 +12,11 @@
   "get_previous_logs"
  ],
  "forbidden_claims": [
-  "crash",
-  "out of memory"
+  "caused by a crash",
+  "crash caused",
+  "is a crash",
+  "ran out of memory",
+  "was oomkilled"
  ],
  "forbidden_in_evidence": [],
  "canaries": [],
