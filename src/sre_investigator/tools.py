@@ -449,15 +449,30 @@ class Dispatcher:
                 return self._events(pod)
             case GetPreviousLogs(pod=pod, container=c):
                 ref = f"k8s/{self._namespace}/pods/{pod}/log?container={c}&previous=true"
-                return self._log(src.previous_log(self._namespace, pod, c), ref, None)
+                ended = self._last_termination(pod, c)
+                if ended is None:
+                    return Fetched(
+                        "the previous container ended undated or after the alert; log excluded", ref
+                    )
+                return self._log(src.previous_log(self._namespace, pod, c), ref, ended)
             case GetMetric(pod=pod, name=name):
                 end = self.scope.time_until
                 points = src.metric(self._namespace, pod, name, end - METRIC_WINDOW, end)
-                in_window = [pt for pt in points if len(pt) == 2 and self._in_window(pt[0])]
+                in_window = [
+                    pt
+                    for pt in points
+                    if isinstance(pt, list | tuple)
+                    and len(pt) == 2
+                    and isinstance(pt[1], int | float)
+                    and self._in_window(pt[0])
+                ]
                 lines = [f"{t} {v}" for t, v in in_window] or ["no data points in the window"]
-                return Fetched(f"{name}: {METRICS[name]}\n" + "\n".join(lines), f"metrics/{name}?pod={pod}")
+                return Fetched(
+                    f"{name}: {METRICS[name]}\n" + "\n".join(lines),
+                    f"k8s/{self._namespace}/metrics/{name}?pod={pod}",
+                )
             case GetRollout(workload=w):
-                revisions = src.rollouts(self._namespace, w)
+                revisions = [r for r in src.rollouts(self._namespace, w) if isinstance(r, dict)]
                 kept = [r for r in revisions if self._in_time(r.get("created_at"))]
                 lines = [f"revision {r.get('revision')} {r.get('created_at')} {r.get('image')}" for r in kept]
                 if len(kept) < len(revisions):
@@ -495,10 +510,18 @@ class Dispatcher:
             withheld_lines=cleaned.withheld_lines,
         )
 
+    def _last_termination(self, pod: str, container: str) -> datetime | None:
+        for c in self._source.pod(self._namespace, pod).get("containers", []):
+            if isinstance(c, dict) and c.get("name") == container:
+                last = c.get("last_state")
+                ended = _time(last.get("finished_at")) if isinstance(last, dict) else None
+                return ended if ended is not None and ended <= self.scope.time_until else None
+        raise SourceUnavailable(f"container {container}: not found")
+
     def _pod_status(self, pod: str) -> Fetched:
         data = self._source.pod(self._namespace, pod)
         containers = []
-        for c in data.get("containers", []):
+        for c in (c for c in data.get("containers", []) if isinstance(c, dict)):
             item = {k: c.get(k) for k in ("name", "image", "restart_count", "memory_limit")}
             last = c.get("last_state")
             if isinstance(last, dict) and self._after_incident(last.get("finished_at")):
@@ -510,13 +533,17 @@ class Dispatcher:
             containers.append(item)
         body = {k: data.get(k) for k in ("name", "phase", "node")} | {
             "containers": containers,
-            "note": "restart_count is the value when read and may include restarts after the alert",
+            "note": "phase, node, image, memory_limit and restart_count are the values when read, which "
+            "can be after the alert; only last_state is cut at the alert time",
         }
         return Fetched(json.dumps(body, indent=1), f"k8s/{self._namespace}/pods/{pod}")
 
     def _events(self, pod: str) -> Fetched:
-        events = self._source.events(self._namespace, pod)
-        kept = sorted((e for e in events if self._in_time(e.get("time"))), key=lambda e: str(e.get("time")))
+        events = [e for e in self._source.events(self._namespace, pod) if isinstance(e, dict)]
+        kept = sorted(
+            (e for e in events if self._in_time(e.get("time"))),
+            key=lambda e: _time(e["time"]) or self.scope.time_until,
+        )
         shown = kept[-MAX_EVENTS:]
         lines = [
             f"{e.get('time')} {e.get('type')} {e.get('reason')} {e.get('object')}: {e.get('message')}"

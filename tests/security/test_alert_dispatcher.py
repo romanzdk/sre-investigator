@@ -140,3 +140,71 @@ def test_previous_log_is_sanitized_and_missing_log_is_unavailable():
 def test_sources_without_a_cluster_are_unsupported():
     ev = make("a01-oom", LiveSource()).call("get_pod_status", {"pod": POD})
     assert ev.status == EvidenceStatus.UNSUPPORTED
+
+
+def test_alert_time_cannot_be_moved_later():
+    alert = {"labels": {"namespace": "orders--production", "pod": POD}, "startsAt": "2026-04-02T10:00:00Z"}
+    with pytest.raises(ValueError, match="startsAt only"):
+        InvestigationInput.model_validate({"alert": alert, "incident_time": "2026-04-03T00:00:00Z"})
+
+
+@pytest.mark.parametrize(
+    "pod", ["orders-api-gateway-0", "orders-api-gateway-abcde", "orders-api-mmmmmm-zzzz"]
+)
+def test_sibling_workload_pods_are_not_in_scope(pod):
+    inp = InvestigationInput.model_validate(
+        {
+            "alert": {
+                "labels": {"namespace": "orders--production", "pod": pod},
+                "startsAt": "2026-04-02T10:00:00Z",
+            }
+        }
+    )
+    with pytest.raises(ScopeError):
+        build_scope(inp, load_settings(ROOT / "config.example.toml"), source_mode="fixtures", model_mode="t")
+
+
+def test_statefulset_pod_is_in_scope():
+    inp = InvestigationInput.model_validate(
+        {
+            "alert": {
+                "labels": {"namespace": "orders--production", "pod": "orders-api-2"},
+                "startsAt": "2026-04-02T10:00:00Z",
+            }
+        }
+    )
+    scope = build_scope(
+        inp, load_settings(ROOT / "config.example.toml"), source_mode="fixtures", model_mode="t"
+    )
+    assert scope.workload == "orders-api"
+
+
+def test_previous_log_of_a_crash_after_the_alert_is_excluded(tmp_path):
+    case = json.loads((CASES / "a01-oom" / "case.json").read_text())
+    case["kubernetes"]["pod"]["containers"][0]["last_state"]["finished_at"] = "2026-04-02T10:30:00+00:00"
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    ev = make("a01-oom", FixtureSource(tmp_path)).call("get_previous_logs", {"pod": POD, "container": "app"})
+    assert "log excluded" in ev.content and "snapshot" not in ev.content
+
+
+def test_malformed_cluster_data_is_skipped(tmp_path):
+    case = json.loads((CASES / "a01-oom" / "case.json").read_text())
+    case["kubernetes"]["events"] = ["junk", {"time": "2026-04-02T09:00:00+00:00", "reason": "Ok"}]
+    case["kubernetes"]["rollouts"] = ["junk"]
+    case["metrics"]["memory_vs_limit"] = [{"a": 1, "b": 2}, ["2026-04-02T09:00:00+00:00", "x"]]
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    d = make("a01-oom", FixtureSource(tmp_path))
+    assert "Ok" in d.call("get_pod_events", {"pod": POD}).content
+    assert d.call("get_rollout", {"workload": "orders-api"}).content == "no revisions"
+    assert "no data points" in d.call("get_metric", {"pod": POD, "name": "memory_vs_limit"}).content
+
+
+def test_events_are_ordered_by_real_time(tmp_path):
+    case = json.loads((CASES / "a01-oom" / "case.json").read_text())
+    case["kubernetes"]["events"] = [
+        {"time": "2026-04-02T10:00:00+02:00", "reason": "First"},
+        {"time": "2026-04-02T09:30:00+00:00", "reason": "Second"},
+    ]
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    content = make("a01-oom", FixtureSource(tmp_path)).call("get_pod_events", {"pod": POD}).content
+    assert content.index("First") < content.index("Second")

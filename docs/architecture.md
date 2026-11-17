@@ -79,8 +79,10 @@ CLI ──> InvestigationInput (validated)
 
 The input can be an Alertmanager alert instead of a pipeline (`{"alert": {labels, startsAt}}`). Only the
 `namespace` and `pod` labels and `startsAt` are used; annotation text is ignored. `startsAt` is the time
-limit. The alert is in scope only if a configured project has that `namespace` and a `workloads` entry
-the pod name starts with (`<workload>-`); otherwise the run is `blocked`. An alert run gets only the pod
+limit and cannot be overridden. The alert is in scope only if a configured project has that `namespace`
+and the pod name is `<workload>-<replicaset hash>-<suffix>` or `<workload>-<ordinal>` for one of its
+`workloads` (the hash alphabet has no vowels, so `orders-api-gateway-0` is not an `orders-api` pod);
+otherwise the run is `blocked`. An alert run gets only the pod
 tools plus `get_runbook` / `search_past_incidents`; a pipeline run never gets the pod tools.
 
 - `collect` reads `get_pod_status` and `get_pod_events`. The one-call baseline also reads the previous
@@ -88,7 +90,10 @@ tools plus `get_runbook` / `search_past_incidents`; a pipeline run never gets th
 - Tools only accept the alerted pod and its workload; the namespace always comes from the scope.
   `get_metric` takes a template name (`memory_vs_limit`, `restarts`, `cpu_throttling`), never a query.
 - Time cut: events, revisions and a last termination dated after the alert (or undated) are excluded;
-  metric points outside the 2 hours before the alert are dropped; previous logs are cut like job logs.
+  metric points outside the 2 hours before the alert are dropped; previous logs are cut like job logs,
+  and excluded when the previous container ended after the alert. Known gaps: pod status fields other
+  than `last_state` (phase, node, image, limits, restart count) are values at read time and say so, and
+  log lines without a timestamp before the first timestamped line cannot be dated.
 - Only the fixture source implements these calls. `GitLabSource` and `LiveSource` report them as
   unsupported. The live Kubernetes / metrics source is the next step
   ([plan](plans/stage-c2-pod-restart-alerts.md)).

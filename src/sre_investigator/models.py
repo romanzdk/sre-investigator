@@ -8,6 +8,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PositiveInt, m
 
 from sre_investigator.config import ALERT_TOOLS, K8S_NAME, PIPELINE_TOOLS, SHARED_TOOLS, Settings
 
+# Deployment pods are <workload>-<replicaset hash>-<5 chars>, StatefulSet pods <workload>-<ordinal>. The hash
+# alphabet (Kubernetes SafeEncodeString) has no vowels, so "orders-api-gateway-0" is not an orders-api pod.
+# ponytail: name-based; a live source should confirm the owner via ownerReferences.
+_SAFE = "[bcdfghjklmnpqrstvwxz2456789]"
+POD_SUFFIX = rf"(?:{_SAFE}{{6,10}}-{_SAFE}{{5}}|\d+)"
+
 
 class ScopeError(Exception):
     pass
@@ -62,7 +68,9 @@ class InvestigationInput(Strict):
     @model_validator(mode="before")
     @classmethod
     def _alert_time(cls, data: Any) -> Any:
-        if isinstance(data, dict) and isinstance(data.get("alert"), dict) and "incident_time" not in data:
+        if isinstance(data, dict) and isinstance(data.get("alert"), dict):
+            if "incident_time" in data:
+                raise ValueError("an alert investigation takes its time from startsAt only")
             return data | {"incident_time": data["alert"].get("startsAt")}
         return data
 
@@ -135,7 +143,7 @@ def _alert_scope(
         for project in settings.projects.values()
         if project.namespace == namespace
         for workload in project.workloads
-        if pod.startswith(f"{workload}-")
+        if re.fullmatch(rf"{re.escape(workload)}-{POD_SUFFIX}", pod)
     ]
     if not matches:
         raise ScopeError(f"pod {pod!r} in namespace {namespace!r} is not in the configured scope")
