@@ -10,6 +10,7 @@ query templates; the model only picks a template name.
 import json
 import re
 import subprocess
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +22,8 @@ from sre_investigator.config import K8S_NAME
 from sre_investigator.sources import LiveSource, SourceUnavailable
 
 STEP_S = 300
+MAX_OUTPUT_BYTES = 20_000_000
+MAX_REPLICASETS = 500
 # One series per query (aggregated over containers) so the evidence stays a plain time series.
 QUERIES = {
     "memory_vs_limit": 'max(max by (container) (container_memory_working_set_bytes{{{sel},container!="",'
@@ -35,7 +38,16 @@ Runner = Callable[[list[str], float], subprocess.CompletedProcess[str]]
 
 
 def _run(argv: list[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s, check=False)  # noqa: S603 - argv list, no shell, fixed verb
+    """Output goes to a temp file so memory stays bounded; more than MAX_OUTPUT_BYTES is refused."""
+    with tempfile.TemporaryFile() as out:
+        done = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, timeout=timeout_s, check=False)  # noqa: S603 - argv list, no shell, fixed verb
+        if out.tell() > MAX_OUTPUT_BYTES:
+            raise SourceUnavailable(f"kubectl output over {MAX_OUTPUT_BYTES} bytes")
+        out.seek(0)
+        text = out.read().decode(errors="replace")
+    return subprocess.CompletedProcess(
+        argv, done.returncode, text, done.stderr.decode(errors="replace")[:2000]
+    )
 
 
 def _name(value: str) -> str:
@@ -117,11 +129,15 @@ class ClusterSource(LiveSource):
             if not isinstance(c, dict):
                 continue
             ended = (c.get("lastState") or {}).get("terminated")
+            current = c.get("state") or {}
             item: dict[str, Any] = {
                 "name": c.get("name"),
                 "image": c.get("image"),
                 "restart_count": c.get("restartCount"),
                 "memory_limit": limits.get(c.get("name")),
+                "state": next(
+                    (f"{k}: {(v or {}).get('reason') or ''}".strip(": ") for k, v in current.items()), None
+                ),
             }
             if isinstance(ended, dict):
                 item["last_state"] = {
@@ -132,6 +148,7 @@ class ClusterSource(LiveSource):
                 }
             containers.append(item)
         return {
+            "uid": (data.get("metadata") or {}).get("uid"),
             "name": name,
             "namespace": ns,
             "phase": status.get("phase"),
@@ -141,7 +158,11 @@ class ClusterSource(LiveSource):
 
     def events(self, namespace: str, pod: str) -> list[dict[str, Any]]:
         ns, name = _name(namespace), _name(pod)
-        query = urlencode({"fieldSelector": f"involvedObject.name={name}"})
+        uid = str(self.pod(ns, name).get("uid") or "")
+        selector = f"involvedObject.kind=Pod,involvedObject.name={name}"
+        if re.fullmatch(r"[0-9a-f-]{36}", uid):
+            selector += f",involvedObject.uid={uid}"  # a recreated pod with the same name has a new uid
+        query = urlencode({"fieldSelector": selector})
         data = self._json(f"/api/v1/namespaces/{ns}/events?{query}", f"events of {name}")
         out = []
         for e in data.get("items", []):
@@ -150,7 +171,11 @@ class ClusterSource(LiveSource):
             obj = e.get("involvedObject") or {}
             out.append(
                 {
-                    "time": _iso(e.get("lastTimestamp") or e.get("eventTime") or e.get("firstTimestamp")),
+                    "time": _iso(e.get("firstTimestamp") or e.get("eventTime") or e.get("lastTimestamp")),
+                    "last_seen": _iso(
+                        e.get("lastTimestamp") or (e.get("series") or {}).get("lastObservedTime")
+                    ),
+                    "count": e.get("count") or (e.get("series") or {}).get("count"),
                     "type": e.get("type"),
                     "reason": e.get("reason"),
                     "object": f"{obj.get('kind')}/{obj.get('name')}",
@@ -167,7 +192,9 @@ class ClusterSource(LiveSource):
 
     def rollouts(self, namespace: str, workload: str) -> list[dict[str, Any]]:
         ns, w = _name(namespace), _name(workload)
-        data = self._json(f"/apis/apps/v1/namespaces/{ns}/replicasets", f"rollouts of {w}")
+        data = self._json(
+            f"/apis/apps/v1/namespaces/{ns}/replicasets?limit={MAX_REPLICASETS}", f"rollouts of {w}"
+        )
         out = []
         for rs in (r for r in data.get("items", []) if isinstance(r, dict)):
             meta = rs.get("metadata") or {}
@@ -183,6 +210,11 @@ class ClusterSource(LiveSource):
                     "created_at": _iso(meta.get("creationTimestamp")),
                     "image": ", ".join(str(c.get("image")) for c in template.get("containers", [])),
                 }
+            )
+        if not out:
+            raise SourceUnavailable(
+                f"rollouts of {w}: no ReplicaSets owned by Deployment {w} "
+                "(other workload kinds are not supported)"
             )
         return sorted(out, key=lambda r: int(r["revision"]) if str(r["revision"]).isdigit() else 0)
 

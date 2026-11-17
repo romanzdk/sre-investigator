@@ -518,13 +518,24 @@ class Dispatcher:
                 return ended if ended is not None and ended <= self.scope.time_until else None
         raise SourceUnavailable(f"container {container}: not found")
 
+    def _repeats(self, event: dict[str, Any]) -> str:
+        """`time` is the first occurrence; a count is only shown when the last one is before the alert."""
+        last = event.get("last_seen")
+        if not last or last == event.get("time"):
+            return ""
+        if self._in_time(last):
+            return f" (seen {event.get('count')} times, last at {last})"
+        return " (repeated; occurrences after the alert are not shown)"
+
     def _pod_status(self, pod: str) -> Fetched:
         data = self._source.pod(self._namespace, pod)
         containers = []
         for c in (c for c in data.get("containers", []) if isinstance(c, dict)):
-            item = {k: c.get(k) for k in ("name", "image", "restart_count", "memory_limit")}
+            item = {k: c.get(k) for k in ("name", "image", "restart_count", "memory_limit", "state")}
             last = c.get("last_state")
-            if isinstance(last, dict) and self._after_incident(last.get("finished_at")):
+            if not isinstance(last, dict):
+                item["last_state"] = "no previous termination recorded"
+            elif self._after_incident(last.get("finished_at")):
                 item["last_state"] = "termination undated or after the alert time; excluded"
             elif isinstance(last, dict):
                 item["last_state"] = {
@@ -533,8 +544,8 @@ class Dispatcher:
             containers.append(item)
         body = {k: data.get(k) for k in ("name", "phase", "node")} | {
             "containers": containers,
-            "note": "phase, node, image, memory_limit and restart_count are the values when read, which "
-            "can be after the alert; only last_state is cut at the alert time",
+            "note": "phase, node, image, memory_limit, state and restart_count are the values when read, "
+            "which can be after the alert; only last_state is cut at the alert time",
         }
         return Fetched(json.dumps(body, indent=1), f"k8s/{self._namespace}/pods/{pod}")
 
@@ -547,6 +558,7 @@ class Dispatcher:
         shown = kept[-MAX_EVENTS:]
         lines = [
             f"{e.get('time')} {e.get('type')} {e.get('reason')} {e.get('object')}: {e.get('message')}"
+            + self._repeats(e)
             for e in shown
         ]
         if len(kept) < len(events):

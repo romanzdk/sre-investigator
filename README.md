@@ -136,6 +136,8 @@ src/sre_investigator/
   policy.py        budget, cost reservation and timeouts
   sanitization.py  redaction, pseudonyms, forbidden data, URL origin checks
   sources.py       fixture source, live stub, runbook store
+  gitlab.py        read-only live GitLab source (stage C)
+  cluster.py       read-only Kubernetes (kubectl get --raw) + Prometheus source (stage C2)
   llm.py           model interface + scripted test model
   openrouter.py    OpenRouter adapter (strict JSON schema, privacy routing)
   prompts/         versioned system and judge prompts

@@ -99,7 +99,11 @@ tools plus `get_runbook` / `search_past_incidents`; a pipeline run never gets th
   (`involvedObject.name` = the pod), previous log (`previous=true`, `tailLines`, `timestamps=true` so
   every line is dated for the time cut) and the ReplicaSets owned by the workload's Deployment. Metrics
   are one aggregated series per template from `query_range` (5-minute step). Node events (another
-  namespace) are not read. `GitLabSource` and `LiveSource` report the pod calls as unsupported.
+  namespace) are not read. Events are matched to this pod's uid, so an earlier pod with the same name
+  does not mix in. An event's time is its first occurrence; its count and last time are shown only when
+  the last occurrence is before the alert. Only Deployments are supported for rollouts; another owner
+  kind is reported as unavailable, not as "no revisions". kubectl output over 20 MB is refused.
+  `GitLabSource` and `LiveSource` report the pod calls as unsupported.
 
 ## Budget
 

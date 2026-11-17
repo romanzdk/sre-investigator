@@ -9,7 +9,9 @@ from sre_investigator.cluster import ClusterSource
 from sre_investigator.sources import SourceUnavailable
 
 NS, POD = "orders--production", "orders-api-7c9d8f6b5-x2k4p"
+UID = "0b5c1f2e-1111-4222-8333-444455556666"
 POD_JSON = {
+    "metadata": {"uid": UID},
     "spec": {
         "nodeName": "node-a",
         "containers": [{"name": "app", "resources": {"limits": {"memory": "1Gi"}}}],
@@ -106,12 +108,13 @@ def test_every_kubectl_call_is_get_raw_on_a_fixed_context():
     s.events(NS, POD)
     s.previous_log(NS, POD, "app")
     s.rollouts(NS, "orders-api")
-    assert len(k.calls) == 4
+    assert len(k.calls) == 5
     for argv in k.calls:
         assert argv[:3] == ["kubectl", "--context", "my-ctx"]
         assert argv[-3:-1] == ["get", "--raw"]
         assert argv[-1].startswith(("/api/v1/namespaces/orders--production/", "/apis/apps/v1/namespaces/"))
-    assert "previous=true" in k.calls[2][-1] and "timestamps=true" in k.calls[2][-1]
+    log_call = next(a[-1] for a in k.calls if "/log?" in a[-1])
+    assert "previous=true" in log_call and "timestamps=true" in log_call
 
 
 def test_pod_events_and_rollouts_are_mapped():
@@ -142,6 +145,9 @@ def test_pod_events_and_rollouts_are_mapped():
         lambda s: s.pod(NS, "x/../../secrets"),
         lambda s: s.previous_log(NS, POD, "app&previous=false"),
         lambda s: s.rollouts(NS, "Orders"),
+        lambda s: s.pod(NS, "orders\n-x"),
+        lambda s: s.pod(NS, "orders%2Fx"),
+        lambda s: s.pod(NS, "-orders"),
     ],
 )
 def test_bad_names_never_reach_kubectl(call):
@@ -210,3 +216,45 @@ def test_kubectl_nanosecond_timestamps_drive_the_time_cut():
     log = "2026-04-02T09:58:31.123456789Z early\nno time\n2026-04-02T10:05:00.987654321Z LATE\nmore"
     kept, dropped = cut_log_after(log, datetime(2026, 4, 2, 10, tzinfo=UTC))
     assert "LATE" not in kept and "more" not in kept and dropped == 2
+
+
+def test_events_are_tied_to_this_pod_incarnation():
+    k = FakeKubectl(
+        {f"/api/v1/namespaces/{NS}/pods/{POD}": POD_JSON, f"/api/v1/namespaces/{NS}/events": EVENTS_JSON}
+    )
+    source(k).events(NS, POD)
+    events_path = k.calls[-1][-1]
+    assert "involvedObject.kind%3DPod" in events_path and f"involvedObject.uid%3D{UID}" in events_path
+
+
+def test_raw_refuses_paths_outside_the_allowlist():
+    k = FakeKubectl()
+    for path in ("/api/v1/secrets", "/apis/rbac.authorization.k8s.io/v1/clusterroles", "api/v1/namespaces/x"):
+        with pytest.raises(SourceUnavailable, match="not allowed"):
+            source(k)._raw(path, "x")
+    assert k.calls == []
+
+
+def test_non_deployment_workload_is_reported_not_silently_empty():
+    k = FakeKubectl({f"/apis/apps/v1/namespaces/{NS}/replicasets": {"items": []}})
+    with pytest.raises(SourceUnavailable, match="other workload kinds are not supported"):
+        source(k).rollouts(NS, "orders-api")
+    assert "limit=500" in k.calls[0][-1]
+
+
+def test_pod_state_and_missing_termination_are_explicit():
+    pod = json.loads(json.dumps(POD_JSON))
+    status = pod["status"]["containerStatuses"][0]
+    del status["lastState"]
+    status["state"] = {"waiting": {"reason": "CrashLoopBackOff"}}
+    mapped = source(FakeKubectl({"/api": pod})).pod(NS, POD)["containers"][0]
+    assert mapped["state"] == "waiting: CrashLoopBackOff" and "last_state" not in mapped
+
+
+def test_output_over_the_cap_is_refused(monkeypatch):
+    import sre_investigator.cluster as cluster
+
+    monkeypatch.setattr(cluster, "MAX_OUTPUT_BYTES", 10)
+    with pytest.raises(SourceUnavailable, match="output over"):
+        cluster._run(["python3", "-c", "print('x' * 100)"], 10)
+    assert cluster._run(["python3", "-c", "print('ok')"], 10).stdout == "ok\n"

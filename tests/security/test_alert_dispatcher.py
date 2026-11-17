@@ -208,3 +208,38 @@ def test_events_are_ordered_by_real_time(tmp_path):
     (tmp_path / "case.json").write_text(json.dumps(case))
     content = make("a01-oom", FixtureSource(tmp_path)).call("get_pod_events", {"pod": POD}).content
     assert content.index("First") < content.index("Second")
+
+
+def test_repeated_event_keeps_its_first_occurrence_but_hides_later_counts(tmp_path):
+    case = json.loads((CASES / "a01-oom" / "case.json").read_text())
+    case["kubernetes"]["events"] = [
+        {
+            "time": "2026-04-02T09:40:00+00:00",
+            "last_seen": "2026-04-02T10:20:00+00:00",
+            "count": 40,
+            "reason": "BackOff",
+        },
+        {
+            "time": "2026-04-02T09:41:00+00:00",
+            "last_seen": "2026-04-02T09:59:00+00:00",
+            "count": 3,
+            "reason": "Unhealthy",
+        },
+    ]
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    d = make("a01-oom", FixtureSource(tmp_path))
+    content = d.call("get_pod_events", {"pod": POD}).content
+    assert (
+        "BackOff" in content
+        and "occurrences after the alert are not shown" in content
+        and "40 times" not in content
+    )
+    assert "seen 3 times, last at 2026-04-02T09:59:00+00:00" in content
+
+
+def test_pod_without_a_termination_says_so(tmp_path):
+    case = json.loads((CASES / "a01-oom" / "case.json").read_text())
+    del case["kubernetes"]["pod"]["containers"][0]["last_state"]
+    (tmp_path / "case.json").write_text(json.dumps(case))
+    content = make("a01-oom", FixtureSource(tmp_path)).call("get_pod_status", {"pod": POD}).content
+    assert "no previous termination recorded" in content
