@@ -1,10 +1,20 @@
+<div align="center">
+
 # sre-investigator
+
+**An evidence-first LLM investigator for failed CI pipelines and pod restarts.**<br>
+Every claim cites its evidence. When the evidence does not decide it, the report says *inconclusive*.
 
 [![CI](https://github.com/romanzdk/sre-investigator/actions/workflows/ci.yml/badge.svg)](https://github.com/romanzdk/sre-investigator/actions/workflows/ci.yml)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
+![Status: work in progress](https://img.shields.io/badge/status-work%20in%20progress-orange)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**An evidence-first LLM investigator for failed CI / data pipelines.** Give it a failed pipeline and it
+[Key finding](#key-finding) · [Example](#example) · [Quick start](#quick-start) · [Status](#status) · [How it works](#how-it-works) · [Docs](docs/architecture.md)
+
+</div>
+
+Give it a failed pipeline or a pod-restart alert and it
 gathers evidence through a few scoped, read-only tools, keeps observations apart from hypotheses, cites
 an evidence id for every claim, and says *inconclusive* when the evidence does not decide it.
 
@@ -20,7 +30,7 @@ model call but everything around it:
   only; nothing dated after the incident is shown.
 - **Claims checked against evidence:** unknown or foreign evidence ids are dropped; a *supported* cause
   needs exactly one explanation backed by a job log or a commit, with nothing against it.
-- **An eval harness** with 15 synthetic cases (prompt injection, canary secrets, misleading deploys,
+- **An eval harness** with 15 synthetic pipeline cases and 10 pod-restart alert cases (prompt injection, canary secrets, misleading deploys,
   missing logs, later information…), ground truth the agent cannot read, a one-call baseline, an AI
   judge and a sheet for human review.
 
@@ -28,6 +38,13 @@ model call but everything around it:
 > Sonnet 5.5 via OpenRouter on the synthetic cases only. Stage C reads a live GitLab. Pod-restart alerts
 > (stage C2) ran on the synthetic cases and on a few real alerts (read-only cluster access, details private); Jira is not connected.
 > This is not a production SRE agent. See [Status](#status).
+
+## Key finding
+
+On every eval split, and on a few real alerts, the agent loop gave the same answers as a single
+model call over a fixed set of evidence, at about 4–5× the cost and 4× the time. So `investigate`
+now runs the one-call baseline by default, and the loop stays available with `--workflow agent`.
+Details and limits in [evaluation](docs/evaluation.md).
 
 ## Example
 
@@ -105,7 +122,7 @@ which projects, services and tools an investigation may use — comes only from 
 |---|---|
 | Workflow, tools, scope / budget / sanitization policy, SQLite, tracing, CLI | implemented, checked by deterministic tests (CI) |
 | Docker image | built and smoke-run offline in CI; never pushed |
-| Data | **synthetic fixtures only** (`evals/cases`) |
+| Data in this repo | **synthetic fixtures only** (`evals/cases`, `evals/alerts`); real-data runs stay private |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
 | Live GitLab | read-only source implemented (stage C); tried on a few real failed pipelines (details private) |
 | Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval and a small real-data trial done; the agent loop was not better than one call, so `investigate` defaults to the baseline |
@@ -231,6 +248,11 @@ evals/fake_scripts scripted test-model replays
 evals/ground_truth expected results, read only by the eval runner
 docs/              architecture, security, data policy, evaluation
 ```
+
+## Contributing and security
+
+Issues and ideas are welcome, see [CONTRIBUTING](CONTRIBUTING.md). Please report security problems
+privately, see [SECURITY](SECURITY.md).
 
 ## License
 

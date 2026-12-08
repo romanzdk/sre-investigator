@@ -1,0 +1,23 @@
+name: Bug
+description: Something does not work as the docs say.
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to reproduce
+      description: Command and case (ideally a synthetic case from evals/). Remove anything private.
+  - type: input
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse --short HEAD`.
+  - type: textarea
+    attributes:
+      label: Output
+      description: Relevant output. Remove tokens, hostnames and real log lines.
+      render: text

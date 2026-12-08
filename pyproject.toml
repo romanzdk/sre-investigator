@@ -1,13 +1,13 @@
 [project]
 name = "sre-investigator"
 version = "0.1.0"
-description = "Evidence-first LLM investigator for failed CI/data pipelines: bounded LangGraph loop, scoped read-only tools, sanitization and an eval harness."
+description = "Evidence-first LLM investigator for failed CI pipelines and pod restarts: bounded LangGraph loop, scoped read-only tools, sanitization and an eval harness."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Roman Zydyk" }]
-keywords = ["llm", "agents", "langgraph", "sre", "incident-investigation", "evals", "ci", "pipelines"]
+keywords = ["llm", "agents", "langgraph", "sre", "incident-investigation", "evals", "ci", "pipelines", "kubernetes"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
