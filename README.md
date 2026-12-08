@@ -26,7 +26,7 @@ model call but everything around it:
 
 > **Status: work in progress.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
 > Sonnet 5.5 via OpenRouter on the synthetic cases only. Stage C reads a live GitLab. Pod-restart alerts
-> (stage C2) ran on the synthetic cases and on one real alert (read-only cluster access); Jira is not connected.
+> (stage C2) ran on the synthetic cases and on a few real alerts (read-only cluster access, details private); Jira is not connected.
 > This is not a production SRE agent. See [Status](#status).
 
 ## Example
@@ -107,8 +107,8 @@ which projects, services and tools an investigation may use — comes only from 
 | Docker image | built and smoke-run offline in CI; never pushed |
 | Data | **synthetic fixtures only** (`evals/cases`) |
 | Real model (Claude Sonnet 5.5 via OpenRouter) | implemented and run on the synthetic eval set; results in [evaluation](docs/evaluation.md) |
-| Live GitLab | read-only source implemented (stage C); piloted on 2 real failed pipelines of a private GitLab project |
-| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval and a 3-alert real pilot done; the agent loop was not better than one call, so `investigate` defaults to the baseline |
+| Live GitLab | read-only source implemented (stage C); tried on a few real failed pipelines (details private) |
+| Pod-restart alerts | workflow, tools, 10 synthetic cases (`evals/alerts`) and a read-only live source (`--alert`, kubectl `get --raw` + Prometheus); model eval and a small real-data trial done; the agent loop was not better than one call, so `investigate` defaults to the baseline |
 | Jira (past incidents) | not connected; the tool reports it as unsupported |
 | Diagnostic quality on real incidents | **not measured** |
 
