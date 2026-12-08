@@ -169,7 +169,7 @@ report; the human column in the review sheets is still open.
 
 ## Stage C pilot: real pipelines (2026-11-16)
 
-Two real failed pipelines of a private GitLab project, investigated with Claude Sonnet 5.5 via
+Two real failed pipelines, investigated with Claude Sonnet 5.5 via
 OpenRouter after a local dry run that sent nothing to the model. The reports stay outside the repo.
 
 | | pipeline A | pipeline B |
@@ -297,7 +297,7 @@ request, as a second reader next to the AI judge. They are not human verdicts; t
 
 ### Real alerts, agent vs baseline (2026-11-17)
 
-Three real listener restart alerts from the private config, both workflows (reports stay private):
+Three real pod-restart alerts, both workflows (details and reports stay private):
 
 | alert | agent | baseline |
 |---|---|---|

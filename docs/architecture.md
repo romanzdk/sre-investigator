@@ -152,11 +152,11 @@ synthesis call — no planning loop. (The stage B results from 2026-11-16 used a
 the commit range.)
 
 `investigate` runs the baseline by default since 2026-11-17 (`--workflow agent` for the loop): on every
-eval and on three real alerts the loop gave the same answers at about 4× the cost (`docs/evaluation.md`).
+eval and on a few real alerts the loop gave the same answers at about 4× the cost (`docs/evaluation.md`).
 The eval command still runs both.
 
 **Real-data gate:** `investigate --model openrouter` on a live source (not a synthetic `--case`) refuses
-to run without `--allow-real-data`, which stands for the data owner's approval.
+to run without `--allow-real-data`, an explicit opt-in that real data may go to the model.
 It goes through the same dispatcher, sanitizer and report validation, so the comparison only differs in
 the loop.
 
