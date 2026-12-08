@@ -24,7 +24,7 @@ model call but everything around it:
   missing logs, later information…), ground truth the agent cannot read, a one-call baseline, an AI
   judge and a sheet for human review.
 
-> **Status.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
+> **Status: work in progress.** Stage A (offline vertical slice) is verified by deterministic tests that run offline in CI. Stage B ran Claude
 > Sonnet 5.5 via OpenRouter on the synthetic cases only. Stage C reads a live GitLab. Pod-restart alerts
 > (stage C2) ran on the synthetic cases and on one real alert (read-only cluster access); Jira is not connected.
 > This is not a production SRE agent. See [Status](#status).
